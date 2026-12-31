@@ -1,0 +1,6 @@
+{
+  "name": "order-discounts",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test test/order-total.test.mjs" }
+}

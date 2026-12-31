@@ -1,0 +1,64 @@
+x-model-env: &model-env
+  AI_PROVIDER: ${AI_PROVIDER:-mock}
+  OPENAI_MODEL: ${OPENAI_MODEL:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_INPUT_USD_PER_MTOK: ${OPENAI_INPUT_USD_PER_MTOK:-}
+  OPENAI_OUTPUT_USD_PER_MTOK: ${OPENAI_OUTPUT_USD_PER_MTOK:-}
+  OPENAI_PRICE_VERSION: ${OPENAI_PRICE_VERSION:-}
+  AI_LIVE_ALLOWED_USER_IDS: ${AI_LIVE_ALLOWED_USER_IDS:-}
+
+services:
+  db:
+    image: postgres:18-bookworm
+    environment:
+      POSTGRES_USER: opc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a generated POSTGRES_PASSWORD in your local environment}
+      POSTGRES_DB: opc_pilot
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U opc -d opc_pilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    profiles: ["app"]
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: postgresql://opc:${POSTGRES_PASSWORD}@db:5432/opc_pilot
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    profiles: ["app"]
+    build:
+      context: .
+      target: web
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      <<: *model-env
+      DATABASE_URL: postgresql://opc:${POSTGRES_PASSWORD}@db:5432/opc_pilot
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      AUTH_SECRET: ${AUTH_SECRET:?Generate AUTH_SECRET with pnpm auth:configure}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  worker:
+    profiles: ["app"]
+    build:
+      context: .
+      target: worker
+    environment:
+      <<: *model-env
+      DATABASE_URL: postgresql://opc:${POSTGRES_PASSWORD}@db:5432/opc_pilot
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  postgres-data:

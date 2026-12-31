@@ -1,0 +1,50 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { chromium, expect } from "@playwright/test";
+
+test("Chrome can authorize a pinned task, reload evidence, approve, download and invalidate a patch", { timeout: 60_000 }, async () => {
+  const { APP_URL, FACTORY_TEST_PROJECT, FACTORY_TEST_EMAIL, FACTORY_TEST_PASSWORD } = process.env;
+  assert.ok(APP_URL && FACTORY_TEST_PROJECT && FACTORY_TEST_EMAIL && FACTORY_TEST_PASSWORD);
+  const chrome = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROME_PATH ?? (existsSync(chrome) ? chrome : undefined) });
+  try {
+    const page = await browser.newPage({ baseURL: APP_URL, viewport: { width: 1440, height: 1000 } });
+    await page.goto("/login");
+    await page.getByLabel("邮箱").fill(FACTORY_TEST_EMAIL);
+    await page.getByLabel("密码", { exact: true }).fill(FACTORY_TEST_PASSWORD);
+    await page.getByRole("button", { name: "登录" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.goto("/projects/" + FACTORY_TEST_PROJECT);
+    await page.getByRole("link", { name: "代码工作台" }).click();
+    await expect(page.getByRole("heading", { name: "代码工作台" })).toBeVisible();
+    await expect(page.getByText(/基础提交 [0-9a-f]{12}/)).toBeVisible();
+    await page.getByLabel("任务名称").fill("补丁交付验收");
+    await page.getByLabel("要完成什么").fill("确认范围、运行、审查和导出。");
+    await page.getByRole("checkbox", { name: "同意使用此提交创建演示候选。" }).check();
+    await page.getByRole("button", { name: "开始代码任务" }).click();
+    await expect(page.getByRole("heading", { name: "补丁交付验收" })).toBeVisible();
+    await expect(page.getByTestId("code-status")).toHaveText("等待审查", { timeout: 20_000 });
+    await page.reload();
+    await expect(page.getByTestId("code-diff")).toContainText("opc-factory-demo.md");
+    await expect(page.getByText("测试通过", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "下载已批准补丁" })).toHaveCount(0);
+    await page.getByRole("button", { name: "批准当前候选" }).click();
+    await expect(page.getByTestId("code-status")).toHaveText("已批准");
+    const link = page.getByRole("link", { name: "下载已批准补丁" });
+    const endpoint = await link.getAttribute("href");
+    assert.ok(endpoint);
+    const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+    assert.match(download.suggestedFilename(), /-v1\.patch$/);
+    const response = await page.request.get(endpoint);
+    assert.equal(response.status(), 200);
+    assert.match(response.headers()["x-opc-base-commit"] ?? "", /^[a-f0-9]{40}$/);
+    assert.match(await response.text(), /diff --git a\/opc-factory-demo.md/);
+    await page.getByText("生成下一版", { exact: true }).click();
+    await page.getByLabel("修改要求").fill("补上说明。");
+    await page.getByRole("button", { name: "确认生成下一版" }).click();
+    await expect(link).toHaveCount(0);
+    assert.equal((await page.request.get(endpoint)).status(), 409);
+    await expect(page.getByRole("link", { name: "候选 v1 · 已失效" })).toBeVisible({ timeout: 20_000 });
+  } finally { await browser.close(); }
+});

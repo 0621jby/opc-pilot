@@ -1,0 +1,919 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MemberRole {
+  owner
+  editor
+  viewer
+}
+
+enum ProjectStatus {
+  active
+  archived
+  deleted
+}
+
+enum WorkflowStatus {
+  pending
+  running
+  waiting_approval
+  paused
+  completed
+  failed
+  cancelled
+}
+
+enum TaskStatus {
+  pending
+  running
+  waiting_approval
+  approved
+  rejected
+  completed
+  failed
+  cancelled
+}
+
+enum RunStatus {
+  pending
+  running
+  succeeded
+  failed
+  cancelled
+  interrupted
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+  superseded
+}
+
+enum ExecutionMode {
+  mock
+  live
+}
+
+enum MemoryType {
+  project_fact
+  user_preference
+  constraint
+  approved_decision
+  assumption
+  open_question
+  milestone
+  historical_summary
+}
+
+enum MemoryStatus {
+  proposed
+  active
+  superseded
+  deleted
+}
+
+enum ArtifactType {
+  workflow_plan
+  market_report
+  prd
+  architecture
+  database_design
+  api_specification
+  development_plan
+  task_breakdown
+  test_plan
+  marketing_plan
+  roadmap
+}
+
+model User {
+  id            String   @id @default(cuid())
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  memberships   WorkspaceMember[]
+  decisions     Approval[]
+  edits         ArtifactVersion[]
+  activities    ActivityLog[]
+  codeTasks     CodeTask[]
+  codeDecisions CodeCandidate[]
+  deliveryConfirmations AppDelivery[] @relation("DeliveryConfirmer")
+  clients       OpsClient[]
+  operations    OpsEvent[]
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  @@index([identifier])
+  @@map("verifications")
+}
+
+model Workspace {
+  id        String   @id @default(cuid())
+  name      String
+  isDemo    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  members   WorkspaceMember[]
+  projects  Project[]
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  workspaceId String
+  userId      String
+  role        MemberRole @default(viewer)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projects    ProjectMember[]
+  @@id([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+
+model Project {
+  id               String        @id @default(cuid())
+  workspaceId      String
+  name             String
+  description      String        @default("")
+  goal             String
+  targetUsers      String        @default("")
+  techPreferences  String        @default("")
+  budgetConstraint String        @default("")
+  timeConstraint   String        @default("")
+  status           ProjectStatus @default(active)
+  isDemo           Boolean       @default(false)
+  version          Int           @default(1)
+  deletedAt        DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  workspace        Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  members          ProjectMember[]
+  workflows        WorkflowRun[]
+  artifacts        Artifact[]
+  memories         ProjectMemory[]
+  activities       ActivityLog[]
+  documents        KnowledgeDocument[]
+  codeTasks        CodeTask[]
+  appDelivery      AppDelivery?
+  engagement       OpsDeal?
+  @@unique([id, workspaceId])
+  @@index([workspaceId, status, updatedAt])
+  @@map("projects")
+}
+
+model ProjectMember {
+  projectId   String
+  workspaceId String
+  userId      String
+  role        MemberRole @default(viewer)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  project     Project    @relation(fields: [projectId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  member      WorkspaceMember @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Restrict)
+  @@id([projectId, userId])
+  @@index([workspaceId, userId])
+  @@map("project_members")
+}
+
+model Agent {
+  id           String   @id
+  name         String
+  role         String
+  capabilities Json
+  allowedTools Json
+  enabled      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  prompts      AgentPromptVersion[]
+  tasks        Task[]
+  @@map("agents")
+}
+
+model AgentPromptVersion {
+  id           String   @id @default(cuid())
+  agentId      String
+  version      Int
+  systemPrompt String
+  inputSchema  Json
+  outputSchema Json
+  createdAt    DateTime @default(now())
+  agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  runs         AgentRun[]
+  @@unique([agentId, version])
+  @@map("agent_prompt_versions")
+}
+
+model WorkflowRun {
+  id               String         @id @default(cuid())
+  projectId        String
+  title            String
+  status           WorkflowStatus @default(pending)
+  mode             ExecutionMode  @default(mock)
+  requestKey       String?
+  provider         String         @default("mock")
+  model            String         @default("opc-demo-v1")
+  config           Json           @default("{}")
+  planVersion      Int            @default(1)
+  plan             Json
+  maxConcurrency   Int            @default(1)
+  budgetUsd        Decimal?       @db.Decimal(12, 6)
+  reservedUsd      Decimal        @default(0) @db.Decimal(12, 6)
+  spentUsd         Decimal        @default(0) @db.Decimal(12, 6)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  project          Project        @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  tasks            Task[]
+  @@unique([id, projectId])
+  @@unique([projectId, requestKey])
+  @@index([projectId, status])
+  @@map("workflow_runs")
+}
+
+model Task {
+  id               String     @id @default(cuid())
+  projectId        String
+  workflowId       String
+  agentId          String
+  key              String?
+  promptVersionId  String?
+  feedback         String?
+  errorCode        String?
+  title            String
+  instruction      String
+  status           TaskStatus @default(pending)
+  revision         Int        @default(1)
+  priority         Int        @default(0)
+  requiresApproval Boolean    @default(true)
+  inputsValid      Boolean    @default(true)
+  maxAttempts      Int        @default(3)
+  availableAt      DateTime   @default(now())
+  leaseOwner       String?
+  leaseExpiresAt   DateTime?
+  fencingToken     Int        @default(0)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  workflow         WorkflowRun @relation(fields: [workflowId, projectId], references: [id, projectId], onDelete: Restrict)
+  agent            Agent      @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  dependencies     TaskDependency[] @relation("DependentTask")
+  dependants       TaskDependency[] @relation("PrerequisiteTask")
+  runs             AgentRun[]
+  approvals        Approval[]
+  inputs           TaskInput[]
+  outputs          TaskOutput[]
+  memoryInputs     TaskMemoryInput[]
+  @@unique([id, projectId])
+  @@unique([id, workflowId, projectId])
+  @@unique([workflowId, key])
+  @@index([status, availableAt, priority])
+  @@index([projectId, workflowId])
+  @@map("tasks")
+}
+
+model TaskDependency {
+  taskId      String
+  dependsOnId String
+  workflowId  String
+  projectId   String
+  createdAt   DateTime @default(now())
+  task        Task @relation("DependentTask", fields: [taskId, workflowId, projectId], references: [id, workflowId, projectId], onDelete: Restrict)
+  dependsOn   Task @relation("PrerequisiteTask", fields: [dependsOnId, workflowId, projectId], references: [id, workflowId, projectId], onDelete: Restrict)
+  @@id([taskId, dependsOnId])
+  @@index([dependsOnId])
+  @@map("task_dependencies")
+}
+
+model AgentRun {
+  id              String    @id @default(cuid())
+  projectId       String
+  taskId          String
+  promptVersionId String
+  revision        Int
+  attempt         Int
+  fencingToken    Int
+  status          RunStatus @default(pending)
+  mode            ExecutionMode
+  provider        String
+  inputSnapshot   Json
+  errorCode       String?
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  task            Task @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Restrict)
+  prompt          AgentPromptVersion @relation(fields: [promptVersionId], references: [id], onDelete: Restrict)
+  calls           ModelCall[]
+  versions        ArtifactVersion[]
+  @@unique([id, projectId])
+  @@unique([taskId, revision, attempt])
+  @@index([projectId, status])
+  @@map("agent_runs")
+}
+
+model ModelCall {
+  id                String   @id @default(cuid())
+  projectId         String
+  agentRunId        String
+  idempotencyKey    String   @unique
+  providerRequestId String?
+  model             String
+  status            RunStatus @default(pending)
+  inputTokens       Int?
+  outputTokens      Int?
+  estimatedCostUsd  Decimal? @db.Decimal(12, 6)
+  priceVersion      String?
+  reservedUsd       Decimal? @db.Decimal(12, 6)
+  errorCode         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  run               AgentRun @relation(fields: [agentRunId, projectId], references: [id, projectId], onDelete: Restrict)
+  @@index([agentRunId])
+  @@map("model_calls")
+}
+
+model Artifact {
+  id        String   @id @default(cuid())
+  projectId String
+  type      ArtifactType
+  title     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  versions  ArtifactVersion[]
+  @@unique([id, projectId])
+  @@index([projectId, type])
+  @@map("artifacts")
+}
+
+model ArtifactVersion {
+  id           String   @id @default(cuid())
+  projectId    String
+  artifactId   String
+  version      Int
+  content      Json
+  summary      String
+  mode         ExecutionMode
+  agentRunId   String?
+  editedById   String?
+  createdAt    DateTime @default(now())
+  artifact     Artifact @relation(fields: [artifactId, projectId], references: [id, projectId], onDelete: Restrict)
+  run          AgentRun? @relation(fields: [agentRunId, projectId], references: [id, projectId], onDelete: Restrict)
+  editor       User? @relation(fields: [editedById], references: [id], onDelete: Restrict)
+  approvalItems ApprovalItem[]
+  inputs       TaskInput[]
+  outputs      TaskOutput[]
+  codeTasks    CodeTask[]
+  deliveryPlans AppDelivery[] @relation("DeliveryPlan")
+  @@unique([artifactId, version])
+  @@unique([id, projectId])
+  @@map("artifact_versions")
+}
+
+model TaskInput {
+  taskId            String
+  projectId         String
+  artifactVersionId String
+  revision          Int
+  createdAt         DateTime @default(now())
+  task              Task @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Restrict)
+  version           ArtifactVersion @relation(fields: [artifactVersionId, projectId], references: [id, projectId], onDelete: Restrict)
+  @@id([taskId, revision, artifactVersionId])
+  @@index([artifactVersionId])
+  @@map("task_inputs")
+}
+
+model Approval {
+  id          String @id @default(cuid())
+  projectId   String
+  taskId      String
+  revision    Int
+  status      ApprovalStatus @default(pending)
+  feedback    String?
+  decidedById String?
+  decidedAt   DateTime?
+  lockVersion Int @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  task        Task @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Restrict)
+  decidedBy   User? @relation(fields: [decidedById], references: [id], onDelete: Restrict)
+  items       ApprovalItem[]
+  memories    ProjectMemory[]
+  @@unique([id, projectId])
+  @@unique([taskId, revision])
+  @@index([projectId, status])
+  @@map("approvals")
+}
+
+model ApprovalItem {
+  approvalId        String
+  projectId         String
+  artifactVersionId String
+  createdAt         DateTime @default(now())
+  approval          Approval @relation(fields: [approvalId, projectId], references: [id, projectId], onDelete: Restrict)
+  version           ArtifactVersion @relation(fields: [artifactVersionId, projectId], references: [id, projectId], onDelete: Restrict)
+  @@id([approvalId, artifactVersionId])
+  @@index([artifactVersionId])
+  @@map("approval_items")
+}
+
+model ProjectMemory {
+  id         String @id @default(cuid())
+  projectId  String
+  type       MemoryType
+  content    String
+  source     Json
+  confidence Float?
+  status     MemoryStatus @default(proposed)
+  approvalId String?
+  version    Int @default(1)
+  mode       ExecutionMode?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  approval   Approval? @relation(fields: [approvalId, projectId], references: [id, projectId], onDelete: Restrict)
+  revisions  MemoryRevision[]
+  taskInputs TaskMemoryInput[]
+  @@unique([id, projectId])
+  @@index([projectId, type, status])
+  @@map("project_memory")
+}
+
+model MemoryRevision {
+  id        String @id @default(cuid())
+  projectId String
+  memoryId  String
+  version   Int
+  content   String
+  reason    String
+  createdAt DateTime @default(now())
+  memory    ProjectMemory @relation(fields: [memoryId, projectId], references: [id, projectId], onDelete: Restrict)
+  @@unique([memoryId, version])
+  @@map("memory_revisions")
+}
+
+model ActivityLog {
+  id        String @id @default(cuid())
+  projectId String
+  actorId   String?
+  action    String
+  entityId  String
+  requestId String
+  metadata  Json
+  createdAt DateTime @default(now())
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  actor     User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  @@index([projectId, createdAt])
+  @@map("activity_logs")
+}
+
+model KnowledgeDocument {
+  id          String @id @default(cuid())
+  projectId   String
+  filename    String
+  storageKey  String @unique
+  contentType String
+  byteSize    Int
+  digest      String?
+  status      String @default("pending")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  chunks      KnowledgeChunk[]
+  @@unique([id, projectId])
+  @@index([projectId, status])
+  @@unique([projectId, digest])
+  @@map("knowledge_documents")
+}
+
+model KnowledgeChunk {
+  id         String @id @default(cuid())
+  projectId  String
+  documentId String
+  ordinal    Int
+  content    String
+  source     Json
+  createdAt  DateTime @default(now())
+  document   KnowledgeDocument @relation(fields: [documentId, projectId], references: [id, projectId], onDelete: Restrict)
+  @@unique([documentId, ordinal])
+  @@map("knowledge_chunks")
+}
+
+model WorkerHeartbeat {
+  id        String @id
+  startedAt DateTime @default(now())
+  lastSeen  DateTime @default(now())
+  status    String @default("ready")
+  provider  String?
+  @@index([lastSeen])
+  @@map("worker_heartbeats")
+}
+
+model TaskOutput {
+  taskId             String
+  projectId          String
+  revision           Int
+  type               ArtifactType
+  artifactVersionId  String
+  task               Task @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Restrict)
+  version            ArtifactVersion @relation(fields: [artifactVersionId, projectId], references: [id, projectId], onDelete: Restrict)
+  @@id([taskId, revision, type])
+  @@index([artifactVersionId])
+  @@map("task_outputs")
+}
+
+model TaskMemoryInput {
+  taskId        String
+  projectId     String
+  revision      Int
+  memoryId      String
+  memoryVersion Int
+  task          Task @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Restrict)
+  memory        ProjectMemory @relation(fields: [memoryId, projectId], references: [id, projectId], onDelete: Restrict)
+  @@id([taskId, revision, memoryId])
+  @@index([memoryId])
+  @@map("task_memory_inputs")
+}
+
+model RateLimitBucket {
+  key       String   @id
+  count     Int
+  resetAt   DateTime
+  @@index([resetAt])
+  @@map("rate_limit_buckets")
+}
+
+enum CodeMode {
+  demo
+  codex
+}
+
+enum CodeTaskStatus {
+  queued
+  running
+  testing
+  stopping
+  paused
+  interrupted
+  failed
+  recovery_required
+  review_ready
+  approved
+  rejected
+}
+
+enum CodePhase {
+  code
+  tests
+}
+
+enum CodeRunStatus {
+  active
+  completed
+  failed
+  interrupted
+  uncertain
+}
+
+model CodeTask {
+  id               String         @id @default(cuid())
+  projectId        String
+  planVersionId    String
+  actorId          String
+  requestKey       String
+  repositoryId     String
+  repositoryName   String
+  bindingHash      String
+  baseCommit       String
+  baseTree         String
+  title            String
+  instruction      String
+  context          Json
+  mode             CodeMode
+  status           CodeTaskStatus @default(queued)
+  stopAs           CodeTaskStatus?
+  phase            CodePhase      @default(code)
+  feedback         String?
+  errorCode        String?
+  revision         Int            @default(0)
+  attempt          Int            @default(0)
+  candidateVersion Int            @default(0)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  project          Project        @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  plan             ArtifactVersion @relation(fields: [planVersionId, projectId], references: [id, projectId], onDelete: Restrict)
+  actor            User           @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  runs             CodeRun[]
+  candidates       CodeCandidate[]
+  deliveries       AppDelivery[] @relation("DeliveryTask")
+  @@unique([id, projectId])
+  @@unique([projectId, requestKey])
+  @@index([projectId, createdAt])
+  @@index([status, createdAt])
+  @@map("code_tasks")
+}
+
+model CodeRun {
+  id         String        @id @default(cuid())
+  projectId  String
+  taskId     String
+  attempt    Int
+  phase      CodePhase
+  status     CodeRunStatus @default(active)
+  workerId   String
+  leaseUntil DateTime
+  sessionId  String?
+  engine     String?
+  errorCode  String?
+  startedAt  DateTime      @default(now())
+  endedAt    DateTime?
+  task       CodeTask      @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Restrict)
+  events     CodeRunEvent[]
+  candidates CodeCandidate[]
+  @@unique([id, taskId, projectId])
+  @@unique([taskId, attempt])
+  @@index([status, leaseUntil])
+  @@map("code_runs")
+}
+
+model CodeRunEvent {
+  runId     String
+  taskId    String
+  projectId String
+  sequence  Int
+  kind      String
+  message   String
+  createdAt DateTime @default(now())
+  run       CodeRun  @relation(fields: [runId, taskId, projectId], references: [id, taskId, projectId], onDelete: Restrict)
+  @@id([taskId, sequence])
+  @@index([runId])
+  @@map("code_run_events")
+}
+
+model CodeCandidate {
+  id           String         @id @default(cuid())
+  projectId    String
+  taskId       String
+  runId        String
+  version      Int
+  tree         String
+  patch        String
+  patchHash    String
+  files        Json
+  testReport   Json?
+  testHash     String?
+  decision     ApprovalStatus @default(pending)
+  decidedById  String?
+  decidedAt    DateTime?
+  feedback     String?
+  supersededAt DateTime?
+  createdAt    DateTime       @default(now())
+  task         CodeTask       @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Restrict)
+  run          CodeRun        @relation(fields: [runId, taskId, projectId], references: [id, taskId, projectId], onDelete: Restrict)
+  decidedBy    User?          @relation(fields: [decidedById], references: [id], onDelete: Restrict)
+  @@unique([taskId, version])
+  @@index([projectId, taskId])
+  @@map("code_candidates")
+}
+
+// Opt-in product delivery. Existing venture workflows and their approvals stay unchanged.
+model AppDelivery {
+  projectId       String   @id
+  state           String   @default("planning")
+  revision        Int      @default(0)
+  idea            String
+  answers         String   @default("")
+  specification   Json     @default("{}")
+  acceptance      Json     @default("[]")
+  specificationHash String?
+  confirmedById   String?
+  confirmedAt     DateTime?
+  planVersionId   String?  @unique
+  codeTaskId      String?  @unique
+  repositoryId    String?
+  planner         String   @default("codex-cli")
+  planningOwner   String?
+  planningLease   DateTime?
+  errorCode       String?
+  repairCount     Int      @default(0)
+  previewDesired  Boolean  @default(false)
+  previewState    String   @default("stopped")
+  previewUrl      String?
+  previewTree     String?
+  previewOwner    String?
+  previewLease    DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  confirmer       User? @relation("DeliveryConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict, map: "app_deliveries_confirmer_fk")
+  plan            ArtifactVersion? @relation("DeliveryPlan", fields: [planVersionId, projectId], references: [id, projectId], onDelete: Restrict, map: "app_deliveries_plan_fk")
+  codeTask        CodeTask? @relation("DeliveryTask", fields: [codeTaskId, projectId], references: [id, projectId], onDelete: Restrict, map: "app_deliveries_code_fk")
+  @@index([state, planningLease])
+  @@map("app_deliveries")
+}
+
+// Owner-private CRM and ledger. Project membership never grants financial access.
+enum OpsStage {
+  lead
+  quoted
+  active
+  review
+  accepted
+  lost
+}
+
+enum OpsFlow {
+  receipt
+  cost
+}
+
+model OpsClient {
+  id         String   @id
+  ownerId    String
+  name       String
+  nameKey    String
+  contact    String
+  channel    String
+  notes      String
+  version    Int
+  createdAt  DateTime
+  updatedAt  DateTime
+  owner      User      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  deals      OpsDeal[]
+  @@unique([ownerId, nameKey])
+  @@unique([id, ownerId])
+  @@index([ownerId, updatedAt])
+  @@map("ops_clients")
+}
+
+model OpsDeal {
+  id            String    @id
+  ownerId       String
+  clientId      String
+  projectId     String?   @unique
+  title         String
+  brief         String
+  stage         OpsStage
+  amount        Int
+  nextOn        DateTime? @db.Date
+  signedOn      DateTime? @db.Date
+  deliverOn     DateTime? @db.Date
+  acceptedOn    DateTime? @db.Date
+  version       Int
+  createdAt     DateTime
+  updatedAt     DateTime
+  client        OpsClient @relation(fields: [clientId, ownerId], references: [id, ownerId], onDelete: Restrict)
+  project       Project?  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  quotes        OpsQuote[]
+  milestones    OpsMilestone[]
+  installments  OpsInstallment[]
+  entries       OpsEntry[]
+  @@unique([id, ownerId])
+  @@index([ownerId, stage, nextOn])
+  @@index([ownerId, clientId, updatedAt])
+  @@map("ops_deals")
+}
+
+model OpsQuote {
+  id          String   @id
+  ownerId     String
+  dealId      String
+  revision    Int
+  seller      String
+  customer    String
+  title       String
+  lines       Json
+  terms       String
+  amount      Int
+  validUntil  DateTime @db.Date
+  createdAt   DateTime
+  deal        OpsDeal @relation(fields: [dealId, ownerId], references: [id, ownerId], onDelete: Restrict)
+  @@unique([dealId, revision])
+  @@map("ops_quotes")
+}
+
+model OpsMilestone {
+  id          String    @id
+  ownerId     String
+  dealId      String
+  title       String
+  dueOn       DateTime  @db.Date
+  doneAt      DateTime?
+  position    Int
+  deal        OpsDeal @relation(fields: [dealId, ownerId], references: [id, ownerId], onDelete: Restrict)
+  @@unique([dealId, position])
+  @@index([ownerId, dueOn])
+  @@map("ops_milestones")
+}
+
+model OpsInstallment {
+  id          String    @id
+  ownerId     String
+  dealId      String
+  title       String
+  dueOn       DateTime  @db.Date
+  amount      Int
+  position    Int
+  deal        OpsDeal @relation(fields: [dealId, ownerId], references: [id, ownerId], onDelete: Restrict)
+  entries     OpsEntry[]
+  @@unique([id, dealId, ownerId])
+  @@unique([dealId, position])
+  @@index([ownerId, dueOn])
+  @@map("ops_installments")
+}
+
+// Reversals append an opposite entry. The original entry remains intact.
+model OpsEntry {
+  id             String   @id
+  ownerId        String
+  dealId         String
+  installmentId  String?
+  flow           OpsFlow
+  amount         Int
+  bookedOn       DateTime @db.Date
+  note           String
+  reversalOf     String?
+  createdAt      DateTime
+  deal           OpsDeal @relation(fields: [dealId, ownerId], references: [id, ownerId], onDelete: Restrict)
+  installment    OpsInstallment? @relation(fields: [installmentId, dealId, ownerId], references: [id, dealId, ownerId], onDelete: Restrict)
+  original       OpsEntry? @relation("OpsCorrection", fields: [reversalOf, dealId, ownerId], references: [id, dealId, ownerId], onDelete: Restrict, onUpdate: NoAction)
+  reversal       OpsEntry? @relation("OpsCorrection")
+  @@unique([id, dealId, ownerId])
+  @@unique([reversalOf, dealId, ownerId])
+  @@index([ownerId, bookedOn])
+  @@index([dealId, installmentId])
+  @@map("ops_entries")
+}
+
+model OpsEvent {
+  id          String   @id
+  ownerId     String
+  requestId   String
+  fingerprint String
+  clientId    String
+  dealId      String?
+  version     Int
+  kind        String
+  summary     String
+  note        String
+  createdAt   DateTime
+  owner       User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  @@unique([ownerId, requestId])
+  @@index([ownerId, createdAt])
+  @@index([ownerId, dealId, createdAt])
+  @@index([ownerId, clientId, createdAt])
+  @@map("ops_events")
+}

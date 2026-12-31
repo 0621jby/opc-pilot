@@ -1,0 +1,75 @@
+@import "../components/operations/frame.css";
+@import "../components/operations/desk.css";
+@import "../components/operations/forms.css";
+@import "../components/operations/adaptive.css";
+
+:root {
+  color-scheme: light;
+  --ink: #1e2834;
+  --sub: #576372;
+  --muted: #6c7582;
+  --line: #e5e7e8;
+  --wash: #f6f7f8;
+  --soft: #f2f4f6;
+  --accent: #e35021;
+  --accent-deep: #b63612;
+  --apricot: #fff0e7;
+  --teal: #117c69;
+  --jade: #e6f6f0;
+  --blue: #375d9b;
+  --mist: #ecf1fb;
+  --red: #b13b34;
+  --blush: #fdeeea;
+  --gold: #936019;
+  --sand: #fcf3dc;
+  --violet: #7052a0;
+  --lilac: #f3effb;
+  --shade: 0 1px 2px #26364906;
+  --font: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+body { background: var(--wash); color: var(--ink); font-family: var(--font); font-size: 14px; }
+::selection { color: #392510; background: #ffdfcb; }
+:where(button,input,select,textarea) { font: inherit; }
+button:disabled { cursor: not-allowed; }
+:where(input,select,textarea):focus { outline: none; }
+a:focus-visible, button:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 3px solid #ed7e52; outline-offset: 3px; }
+.pilot-wordmark { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font: 750 22px/1 "Segoe UI",var(--font); letter-spacing: -.9px; white-space: nowrap; }
+.pilot-auth { display: grid; grid-template-columns: 48% 52%; background: #fff; min-height: 100dvh; padding: 18px; }
+.pilot-auth-side { display: flex; flex-direction: column; justify-content: space-between; padding: clamp(20px, 3.8vw, 60px); }
+.pilot-auth section { width: min(100%, 378px); margin: 36px auto; }
+.pilot-auth section h1 { font-size: 32px; font-weight: 690; line-height: 1.4; letter-spacing: -.04em; }
+.pilot-auth section > p { margin: 8px 0 32px; color: var(--muted); font-size: 15px; }
+.pilot-auth aside { position: relative; isolation: isolate; overflow: hidden; min-height: 100%; border-radius: 20px; background: #dde1d6; }
+.pilot-auth aside svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pilot-auth footer { color: var(--muted); font-size: 12px; text-align: center; }
+.pilot-auth .field-label { color: var(--ink); font-weight: 550; font-size: 14px; }
+.pilot-auth .field { border: 1px solid #d9dddf; background: white; padding: 12px 14px; border-radius: 9px; height: 46px; color: var(--ink); box-shadow: var(--shade); }
+.pilot-auth .field:focus { border-color: #ed845d; box-shadow: 0 0 0 3px #fc76381c; }
+.pilot-auth .field::placeholder { color: #929ba5; }
+.pilot-auth .pilot-password { position: relative; }
+.pilot-auth .pilot-password input { padding-right: 48px; }
+.pilot-auth .pilot-password button { position: absolute; right: 5px; top: 3px; width: 40px; height: 40px; display: grid; place-items: center; color: var(--muted); }
+.pilot-auth .error-box { color: var(--red); background: var(--blush); }
+.pilot-auth form > button { height: 46px; color: white; background: #202e3e; font-weight: 600; border-radius: 9px; flex-direction: row-reverse; margin-top: 5px; }
+.pilot-auth form > button:hover { background: #32465c; }
+.pilot-auth form > p { color: var(--sub); padding-top: 0; }
+.pilot-auth form > p a { color: var(--accent-deep); font-weight: 600; margin-left: 3px; }
+.pilot-auth form a:hover { text-decoration: underline; }
+.pilot-divider { display: flex; align-items: center; gap: 15px; margin: 23px 0; font-size: 12px; color: var(--muted); }
+.pilot-divider::before, .pilot-divider::after { content: ""; height: 1px; background: var(--line); flex: 1; }
+.pilot-try { display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #d9dddf; height: 46px; font-weight: 550; border-radius: 9px; }
+.pilot-try:hover { background: var(--wash); }
+@media (min-width: 1800px) { .pilot-auth { grid-template-columns: 1fr 1.25fr; } }
+@media (max-width: 780px) {
+  .pilot-auth { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: 0; }
+  .pilot-auth aside { height: clamp(135px, 23dvh, 206px); border-radius: 0; }
+  .pilot-auth aside svg { height: 174%; top: -35%; }
+  .pilot-auth-side { flex: 1; padding: 26px; justify-content: flex-start; }
+  .pilot-auth header { width: min(100%,378px); margin: 0 auto; }
+  .pilot-auth section { margin: 24px auto 30px; }
+  .pilot-auth section h1 { font-size: 26px; }
+  .pilot-auth section > p { font-size: 14px; margin: 3px 0 20px; }
+  .pilot-auth footer { margin-top: auto; }
+  .pilot-auth .field { font-size: 16px; }
+  .pilot-divider { margin: 15px 0; }
+}
