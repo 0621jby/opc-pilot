@@ -6,13 +6,14 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createLocalPostgres } from "./postgres-runtime";
+import { startLocalAssistant } from "./local-assistant";
 import { prepareStandalone, standaloneRoot, standaloneServer } from "./web-runtime";
 
 const mode = process.argv[2] ?? "--start";
-if (!["--start", "--dev", "--verify", "--integration", "--e2e", "--smoke", "--build"].includes(mode)) {
+if (!["--start", "--dev", "--verify", "--integration", "--e2e", "--smoke", "--build", "--ai-check"].includes(mode)) {
   throw new Error("Unknown pilot startup option.");
 }
-const testing = ["--verify", "--integration", "--e2e", "--smoke"].includes(mode);
+const testing = ["--verify", "--integration", "--e2e", "--smoke", "--ai-check"].includes(mode);
 const dev = mode === "--dev";
 const dbPort = testing ? 55441 : dev ? 55440 : 55439;
 const webPort = dev ? 3371 : 3370;
@@ -74,8 +75,10 @@ async function main() {
   if (!testing) await ensureFree(webPort);
   const credentials = await keys();
   const db = await createLocalPostgres(dir, credentials.password, dbPort);
+  let assistant: Awaited<ReturnType<typeof startLocalAssistant>> = null;
   const env = {
     ...process.env,
+    OPC_ASSISTANT_PORT: "", OPC_ASSISTANT_MODEL: "", OPC_ASSISTANT_DIGEST: "", OPC_ASSISTANT_TEST: "",
     DATABASE_URL: "postgresql://opc:" + credentials.password + "@127.0.0.1:" + dbPort + "/" + dbName,
     APP_URL: webURL, AUTH_SECRET: credentials.auth, AI_PROVIDER: "mock", WORKER_POLL_INTERVAL_MS: "1200",
     OPC_FACTORY_MODE: "off", OPC_FACTORY_REPOSITORIES: "[]", OPC_FACTORY_DATA_ROOT: resolve(dir, "factory"),
@@ -85,9 +88,14 @@ async function main() {
   function launch(args: string[], type?: Server) {
     if (stopping) throw new Error("工作台正在退出。");
     const web = type === "web";
+    const engine = assistant?.engine;
+    const runtime = engine && (web || mode === "--ai-check") ? { ...env,
+      OPC_ASSISTANT_PORT: String(engine.port), OPC_ASSISTANT_MODEL: engine.model,
+      OPC_ASSISTANT_DIGEST: engine.digest, OPC_ASSISTANT_TEST: mode === "--ai-check" ? "1" : "",
+    } : env;
     const child = spawn(process.execPath, args, {
       windowsHide: true, stdio: "inherit", cwd: web && !dev ? standaloneRoot : process.cwd(),
-      env: web ? { ...env, NODE_ENV: dev ? "development" : "production", PORT: String(webPort), HOSTNAME: "127.0.0.1" } : env,
+      env: web ? { ...runtime, NODE_ENV: dev ? "development" : "production", PORT: String(webPort), HOSTNAME: "127.0.0.1" } : runtime,
     });
     children.add(child);
     return new Promise<void>((done, fail) => {
@@ -129,8 +137,13 @@ async function main() {
     if (dev) await launch([prisma, "generate"]);
     else if (mode === "--verify" || mode === "--build" || await outdated()) await build();
     else await prepareStandalone();
+    if (!testing || mode === "--ai-check") {
+      assistant = await startLocalAssistant(dir).catch(() => null);
+      if (!assistant && mode === "--ai-check") throw new Error("未找到可核验的本地 Ollama 模型。");
+      console.info(assistant ? "经营助手已连接本机模型 " + assistant.engine.model : "经营助手使用本地数据分析。");
+    }
     if (testing) {
-      if (mode !== "--e2e") await launch(["--import", "tsx", "scripts/smoke-test.ts"]);
+      if (mode !== "--e2e" && mode !== "--ai-check") await launch(["--import", "tsx", "scripts/smoke-test.ts"]);
       if (mode !== "--smoke") await launch(["--import", "tsx", "scripts/integration-test.ts", "--e2e"]);
       if (mode === "--verify") {
         await launch(["--import", "tsx", "scripts/factory-test.ts", "--browser"]);
@@ -160,6 +173,7 @@ async function main() {
       child.once("close", () => done());
       child.kill("SIGTERM");
     })));
+    await assistant?.close();
     if (started) await db.stop();
     await db.dispose();
   }

@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* Scan application sources only. Runtime data and exports change independently. */
+@import "tailwindcss" source("../");
 
 :root { color-scheme: dark; }
 body { margin: 0; font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }

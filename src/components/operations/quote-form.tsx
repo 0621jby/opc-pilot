@@ -2,37 +2,64 @@
 
 import { useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
-import type { Deal } from "@/modules/operations/model";
+import { MAX_MONEY, type Deal } from "@/modules/operations/model";
+import { remainingForLast } from "@/modules/operations/quotes";
+import { changeAmount, ReuseLines } from "./quote-history";
 import { daysUntil, money, offset, parseMoney, yuan } from "@/modules/operations/values";
 import { useDesk } from "./context";
 
 const initialPrice = (amount: number) => amount ? yuan(amount) : "";
 
-export function QuoteFields({ deal }: { deal: Deal }) {
+export function QuoteFields({ deal, proposal }: { deal: Deal; proposal?: string[] }) {
   const { name, book, sample } = useDesk();
   const latest = deal.quotes.at(-1);
   const next = useRef(100);
-  const [rows, setRows] = useState(() => latest ? latest.lines.map((line, key) =>
+  const [rows, setRows] = useState(() => proposal?.length
+    ? proposal.map((name, key) => ({ key, name, quantity: "1", unit: "" }))
+    : latest ? latest.lines.map((line, key) =>
     ({ key, name: line.name, quantity: String(line.quantity), unit: yuan(line.unit) })) :
     [{ key: 0, name: deal.title, quantity: "1", unit: initialPrice(deal.amount) }]);
+  const [prior, setPrior] = useState<typeof rows | null>(null);
+  const edit = (lines: typeof rows) => { setPrior(null); setRows(lines); };
   const update = (key: number, field: "name" | "quantity" | "unit", val: string) =>
-    setRows(rows.map((row) => row.key === key ? { ...row, [field]: val } : row));
-  const total = rows.reduce((n, row) => n + (parseMoney(row.unit) ?? 0) * Number(row.quantity), 0);
+    edit(rows.map((row) => row.key === key ? { ...row, [field]: val } : row));
+  const amounts = rows.map(({ unit, quantity }) => {
+    const n = Number(quantity), price = parseMoney(unit);
+    return price && Number.isInteger(n) && n > 0 && n <= 10000 ? n * price : 0;
+  });
+  const total = amounts.reduce((sum, subtotal) => sum + subtotal, 0);
+  const complete = amounts.every((n) => n > 0);
   return <>
     <label>报价方<input name="seller" maxLength={100} data-autofocus required defaultValue={latest?.seller ?? (sample ? "一隅工作室" : name)}/></label>
+    <ReuseLines deal={deal} length={rows.length} apply={(lines, append) => {
+      setPrior(rows);
+      const imported = lines.map(({ name, unit, quantity }) => ({ key: next.current++, name, unit: yuan(unit), quantity: String(quantity) }));
+      setRows(append ? [...rows, ...imported] : imported);
+    }}/>
+    {prior && <div className="op-undo" role="status">已带入报价明细<button type="button" className="op-link" onClick={() => edit(prior)}>撤销带入</button></div>}
     <fieldset className="op-line-group">
       <legend>报价明细</legend>
+      {proposal && !complete && <div className="op-undo">
+        <span>请核对服务项目并填写单价。</span>
+        {deal.amount >= rows.length && rows.every((row) => !row.unit && row.quantity === "1") &&
+          <button type="button" className="op-link" onClick={() => {
+            const base = Math.floor(deal.amount / rows.length);
+            edit(rows.map((row, i) => ({ ...row, unit: yuan(base + (i < deal.amount % rows.length ? 1 : 0)) })));
+          }}>均分{latest ? "原报价" : "预计金额"} {money(deal.amount, true)}</button>}
+      </div>}
       <input type="hidden" name="count" value={rows.length}/>
       {rows.map(({ key, name, quantity, unit }, index) => <div key={key} className="op-lines quote">
         <label>服务项目<input name={"item" + index} aria-label={"服务项目 " + (index + 1)} maxLength={100} required placeholder="交付内容" value={name} onChange={(e) => update(key, "name", e.target.value)}/></label>
         <label>数量<input type="number" name={"qty" + index} aria-label={"数量 " + (index + 1)} min={1} max={10000} step={1} required value={quantity} onChange={(e) => update(key, "quantity", e.target.value)}/></label>
         <label>单价（元）<input inputMode="decimal" name={"unit" + index} aria-label={"单价（元） " + (index + 1)} required placeholder="0.00" value={unit} onChange={(e) => update(key, "unit", e.target.value)}/></label>
-        <button type="button" className="op-icon" disabled={rows.length === 1} aria-label={"移除项目 " + (index + 1)} onClick={() => setRows(rows.filter((line) => line.key !== key))}><X size={15}/></button>
+        <button type="button" className="op-icon" disabled={rows.length === 1} aria-label={"移除项目 " + (index + 1)} onClick={() => edit(rows.filter((line) => line.key !== key))}><X size={15}/></button>
       </div>)}
       <div className="op-line-total">
-        <button type="button" disabled={rows.length >= 24} className="op-link" onClick={() => setRows([...rows, { key: next.current++, name: "", quantity: "1", unit: "" }])}><Plus size={14}/>添加项目</button>
-        <span>合计 <b>{money(total, true)}</b></span>
+        <button type="button" disabled={rows.length >= 24} className="op-link" onClick={() => edit([...rows, { key: next.current++, name: "", quantity: "1", unit: "" }])}><Plus size={14}/>添加项目</button>
+        <span aria-live="polite">{complete ? "合计" : "已填写小计"} <b>{money(total, true)}</b></span>
       </div>
+      {total > MAX_MONEY && <p className="op-error" role="alert">一份报价合计不能超过 2,000 万元，请调整数量或单价。</p>}
+      {latest && complete && <div className="op-delta">与 V{latest.revision} 相比　<strong>{changeAmount(total - latest.amount)}</strong></div>}
     </fieldset>
     <div className="op-fields">
       <label>有效至<input type="date" name="validUntil" min={book.today} required defaultValue={offset(book.today, 15)}/></label>
@@ -65,6 +92,8 @@ export function SignFields({ deal }: { deal: Deal }) {
   const updateTerm = (key: number, patch: Partial<typeof terms[number]>) => setTerms(terms.map((row) => row.key === key ? { ...row, ...patch } : row));
   const updateStep = (key: number, patch: Partial<typeof steps[number]>) => setSteps(steps.map((row) => row.key === key ? { ...row, ...patch } : row));
   const missing = deal.amount - terms.reduce((n, term) => n + (parseMoney(term.amount) ?? 0), 0);
+  const last = terms.at(-1)!;
+  const remainder = remainingForLast(deal.amount, terms.map((t) => parseMoney(t.amount)));
   const dates = (start: string, end: string) => {
     setTerms(terms.map((t) => ({ ...t, dueOn: t.dueOn === due ? end : t.dueOn === signedOn ? start : t.dueOn })));
     if (start && end && start <= end) setSteps(steps.map((m, i) => {
@@ -92,6 +121,7 @@ export function SignFields({ deal }: { deal: Deal }) {
       </div>)}
       <div className="op-line-total">
         <button className="op-link" type="button" disabled={terms.length >= 12} onClick={() => setTerms([...terms, { key: next.current++, title: "", dueOn: due, amount: missing > 0 ? yuan(missing) : "" }])}><Plus size={14}/>添加分期</button>
+        {!!missing && remainder && <button type="button" className="op-link" onClick={() => updateTerm(last.key, { amount: yuan(remainder) })}>尾期补齐为 {money(remainder, true)}</button>}
         <span className={missing ? "negative" : "positive"} aria-live="polite">{missing === 0 ? "已分配全部金额" : (missing > 0 ? "待分配 " : "超出 ") + money(Math.abs(missing))}</span>
       </div>
     </fieldset>

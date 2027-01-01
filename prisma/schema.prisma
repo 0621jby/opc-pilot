@@ -865,6 +865,8 @@ model OpsInstallment {
   dealId      String
   title       String
   dueOn       DateTime  @db.Date
+  followUpOn  DateTime? @db.Date
+  contactedAt DateTime?
   amount      Int
   position    Int
   deal        OpsDeal @relation(fields: [dealId, ownerId], references: [id, ownerId], onDelete: Restrict)
@@ -886,6 +888,7 @@ model OpsEntry {
   bookedOn       DateTime @db.Date
   note           String
   reversalOf     String?
+  batchId        String?
   createdAt      DateTime
   deal           OpsDeal @relation(fields: [dealId, ownerId], references: [id, ownerId], onDelete: Restrict)
   installment    OpsInstallment? @relation(fields: [installmentId, dealId, ownerId], references: [id, dealId, ownerId], onDelete: Restrict)

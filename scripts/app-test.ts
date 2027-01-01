@@ -19,7 +19,10 @@ const admin = new pg.Client({ connectionString: adminUrl.toString(), connectionT
 const results = resolve(".local/app-trials", name); await mkdir(results, { recursive: true });
 const configuredCli = process.env.OPC_FACTORY_CODEX_EXE;
 const installed = live && !configuredCli ? execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation"], { windowsHide: true, encoding: "utf8" }).trim() : "";
-const env: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: url.toString(), TEST_DATABASE_URL: url.toString(),
+// A machine-wide proxy may otherwise receive the private preview URL. Both
+// addresses are loopback services created by this runner.
+const noProxy = [process.env.no_proxy || process.env.NO_PROXY, "127.0.0.1", "127.0.0.2", "localhost"].filter(Boolean).join(",");
+const env: NodeJS.ProcessEnv = { ...process.env, NO_PROXY: noProxy, no_proxy: noProxy, DATABASE_URL: url.toString(), TEST_DATABASE_URL: url.toString(),
   AUTH_SECRET: randomBytes(48).toString("hex"), APP_URL: "http://127.0.0.1:3213", NODE_ENV: "test", AI_PROVIDER: "mock",
   OPC_FACTORY_MODE: "codex", OPC_FACTORY_REPOSITORIES: "[]", OPC_FACTORY_CODEX_USER_IDS: "",
   OPC_FACTORY_DATA_ROOT: resolve(".local/software-factory"), OPC_WORKBENCH_BINDINGS_FILE: join(results, "bindings.json"),

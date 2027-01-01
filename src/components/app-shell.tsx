@@ -1,21 +1,20 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { Link, usePathname, useRouter, authClient, portable, sampleRoot } from "@/components/operations/platform";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   LayoutDashboard, CalendarDays, UsersRound, BriefcaseBusiness, Wallet, Folders, History, Bot,
   ClipboardCheck, ListTodo, Terminal, Activity, LogOut, Menu, X, Search, CircleUserRound,
-  RefreshCw, FileCheck2, ArrowUpRight, RotateCcw, Building2, CalendarCheck2,
+  RefreshCw, FileCheck2, ArrowUpRight, RotateCcw, Building2, CalendarCheck2, Sparkles,
 } from "lucide-react";
-import { authClient } from "@/modules/auth/client";
 import { Brand } from "./identity";
 import { route, views, type Destination, type View } from "./operations/navigation";
 
 const groups = [
-  [{ view: "home", icon: LayoutDashboard }, { view: "agenda", icon: CalendarDays }],
+  [{ view: "home", icon: LayoutDashboard }, { view: "agenda", icon: CalendarDays }, { view: "assistant", icon: Sparkles }],
   [{ view: "clients", icon: UsersRound }, { view: "sales", icon: BriefcaseBusiness },
-    { view: "delivery", icon: FileCheck2 }, { view: "money", icon: Wallet }, { view: "journal", icon: History }],
+    { view: "delivery", icon: FileCheck2 }, { view: "money", icon: Wallet },
+    { view: "report", icon: CalendarCheck2 }, { view: "journal", icon: History }],
 ] as const;
 const projects = [
   { href: "/projects", label: "研发项目", icon: Folders }, { href: "/tasks", label: "任务中心", icon: ListTodo },
@@ -35,8 +34,8 @@ export function Frame({ name, children, active, demo, count, approvals, go, sear
   const [error, setError] = useState("");
   const menu = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
-  const root = demo ? "/demo" : "/dashboard";
-  const current = active === "client" ? "clients" : active === "report" && !demo ? "home" : active;
+  const root = demo ? sampleRoot : "/dashboard";
+  const current = active === "client" ? "clients" : active;
 
   useEffect(() => {
     if (!open) return;
@@ -69,7 +68,7 @@ export function Frame({ name, children, active, demo, count, approvals, go, sear
     },
   });
   return <div className="pilot-frame" data-menu={open ? "open" : "closed"}>
-    <a href="#content" className="pilot-skip">跳转到主要内容</a>
+    <a href="#content" className="pilot-skip" onClick={(e) => { e.preventDefault(); document.getElementById("content")?.focus(); }}>跳转到主要内容</a>
     {open && <button tabIndex={-1} aria-label="关闭导航遮罩" className="pilot-cover" onClick={() => setOpen(false)}/>}
     <aside className="pilot-side" id="sidebar" aria-label="工作区导航">
       <div className="pilot-brand"><a {...nav({ view: "home" })}><Brand /></a>
@@ -78,7 +77,7 @@ export function Frame({ name, children, active, demo, count, approvals, go, sear
       <nav aria-label="主导航" className="pilot-links">
         {groups.map((group, index) => <div key={index}>
           {index === 1 && <h2>经营</h2>}
-          {group.map(({ view, icon: Icon }) => <a {...nav({ view })} key={view} aria-current={current === view ? "page" : undefined}>
+          {group.map(({ view, icon: Icon }) => <a key={view} {...nav({ view })} aria-current={current === view ? "page" : undefined}>
             <Icon size={18}/>{views[view]}{view === "agenda" && !!count && <span className="nav-count">{count}</span>}
           </a>)}
         </div>)}
@@ -87,16 +86,15 @@ export function Frame({ name, children, active, demo, count, approvals, go, sear
             <Icon size={18}/>{label}{href === "/approvals" && !!approvals && <span className="nav-count">{approvals}</span>}
           </Link>)}
         </div>}
-        {demo && <div><h2>分析</h2><a {...nav({ view: "report" })} aria-current={active === "report" ? "page" : undefined}><CalendarCheck2 size={18}/>经营简报</a></div>}
       </nav>
       <div className="pilot-side-end">
         {demo ? <>
           <button className="pilot-meta" onClick={() => { setOpen(false); reset?.(); }}><RotateCcw size={16}/>重置示例</button>
-          <Link className="pilot-meta" href="/login"><LogOut size={16}/>退出示例</Link>
+          {!portable && <Link className="pilot-meta" href="/login"><LogOut size={16}/>退出示例</Link>}
         </> : <Link onClick={() => setOpen(false)} className="pilot-meta" href="/system" aria-current={path === "/system" ? "page" : undefined}><Activity size={17}/>环境状态</Link>}
         <div className="pilot-person"><span>{name.trim().slice(0, 1) || <CircleUserRound size={17}/>}</span>
           <b title={name}>{name}</b>
-          {demo ? <Link className="op-icon" href="/register" aria-label="创建账号"><ArrowUpRight size={17}/></Link> :
+          {demo ? !portable && <Link className="op-icon" href="/register" aria-label="创建账号"><ArrowUpRight size={17}/></Link> :
             <button type="button" className="op-icon" title="退出登录" aria-label="退出登录" disabled={busy} onClick={signOut}><LogOut size={17}/></button>}
         </div>
         {error && <p className="op-error" role="alert">{error}</p>}
@@ -114,7 +112,7 @@ export function Frame({ name, children, active, demo, count, approvals, go, sear
           {search ? <button className="pilot-search" aria-label="搜索客户与业务" onClick={search}><Search size={16}/><span>搜索客户与业务</span><kbd>Ctrl K</kbd></button> :
             <button className="pilot-search" aria-label="搜索客户与业务" onClick={() => router.push("/dashboard?tab=search")}><Search size={16}/><span>搜索客户与业务</span></button>}
           {refresh && <button className="op-icon" onClick={refresh} aria-label="刷新数据" title="刷新数据" disabled={refreshing}><RefreshCw size={16} className={refreshing ? "animate-spin" : ""}/></button>}
-          {demo && <Link href="/register" className="op-btn primary small">创建账号 <ArrowUpRight size={15}/></Link>}
+          {demo && !portable && <Link href="/register" className="op-btn primary small">创建账号 <ArrowUpRight size={15}/></Link>}
           {!demo && <Link href="/approvals" className="op-icon" aria-label={approvals ? approvals + " 项待审批" : "查看待审批"} title="查看待审批"><ClipboardCheck size={18}/>{!!approvals && <i/>}</Link>}
         </div>
       </header>

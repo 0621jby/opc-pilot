@@ -47,12 +47,18 @@ export async function processDelivery(db: Database, workerId: string, signal: Ab
 export async function runDeliveryQueue(db: Database, workerId: string, signal: AbortSignal) {
   try { if (factoryConfig().mode !== "codex") return; }
   catch { return; }
+  return monitorDeliveries(db, workerId, signal, processDelivery);
+}
+
+// Preview leases and repair scheduling can be tested independently of the
+// Windows planner. Only the guarded queue above supplies a provisioning worker.
+export async function monitorDeliveries(db: Database, workerId: string, signal: AbortSignal, provision?: typeof processDelivery) {
   const previews = new Map<string, { tree: string; close: () => Promise<void> }>();
   let processing: Promise<boolean> | undefined;
   try {
     while (!signal.aborted) {
       try {
-        if (!processing) processing = processDelivery(db, workerId, signal).catch(() => false).finally(() => { processing = undefined; });
+        if (provision && !processing) processing = provision(db, workerId, signal).catch(() => false).finally(() => { processing = undefined; });
         // Refresh independent preview leases even during a long planning operation.
         const requested = await db.appDelivery.findMany({ where: { codeTaskId: { not: null } }, take: 64 });
         for (const app of requested) {

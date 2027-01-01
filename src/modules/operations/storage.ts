@@ -21,7 +21,7 @@ export function clientDTO(row: OpsClient): Client {
 export function entryDTO(row: OpsEntry): Entry {
   return {
     id: row.id, installmentId: row.installmentId, flow: row.flow, amount: row.amount, note: row.note,
-    reversalOf: row.reversalOf, bookedOn: isoDate(row.bookedOn), createdAt: row.createdAt.toISOString(),
+    reversalOf: row.reversalOf, batchId: row.batchId, bookedOn: isoDate(row.bookedOn), createdAt: row.createdAt.toISOString(),
   };
 }
 export function dealHead(row: Omit<OpsDeal, "brief" | "ownerId">): DealHeader {
@@ -57,6 +57,7 @@ export async function loadDeal(tx: Tx, ownerId: string, id: string): Promise<{ d
     })),
     installments: row.installments.map((t) => ({
       id: t.id, title: t.title, position: t.position, amount: t.amount, dueOn: isoDate(t.dueOn),
+      followUpOn: dayOrNull(t.followUpOn), contactedAt: t.contactedAt?.toISOString() ?? null,
     })),
     entries: row.entries.map(entryDTO),
   };
@@ -112,12 +113,13 @@ async function writeDeal(tx: Tx, ownerId: string, deal: Deal, before?: Deal) {
   }
   const newTerms = installments.slice(before?.installments.length ?? 0);
   if (newTerms.length) await tx.opsInstallment.createMany({
-    data: newTerms.map((t) => ({ ...keys, ...t, dueOn: new Date(t.dueOn) })),
+    data: newTerms.map((t) => ({ ...keys, ...t, dueOn: new Date(t.dueOn), followUpOn: date(t.followUpOn) })),
   });
   for (const old of before?.installments ?? []) {
     const term = installments[old.position];
     if (term !== old) await tx.opsInstallment.update({
-      where: { id: old.id, ...keys }, data: { dueOn: new Date(term.dueOn) },
+      where: { id: old.id, ...keys }, data: { dueOn: new Date(term.dueOn),
+        contactedAt: date(term.contactedAt), followUpOn: date(term.followUpOn) },
     });
   }
 }

@@ -2,6 +2,10 @@
 @import "../components/operations/desk.css";
 @import "../components/operations/forms.css";
 @import "../components/operations/adaptive.css";
+@import "../components/operations/collections.css";
+@import "../components/operations/review.css";
+@import "../components/operations/quotes.css";
+@import "../components/operations/assistant.css";
 
 :root {
   color-scheme: light;

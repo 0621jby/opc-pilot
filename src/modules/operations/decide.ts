@@ -1,6 +1,7 @@
 import { AppError } from "../../lib/errors";
 import { MAX_MONEY, type Operation, type Context, type Change, type Client, type Deal, type Stage } from "./model";
 import { businessDay, lineTotal, money } from "./values";
+import { correctionGroup } from "./collections";
 
 function ensure(test: unknown, message: string, code = "INVALID_STATE"): asserts test {
   if (!test) throw new AppError(409, code, message);
@@ -101,7 +102,7 @@ export function decide(input: Operation, current: Context, now: string, makeId: 
         ensure(input.installments.every((term) => term.dueOn >= input.signedOn), "计划收款日不能早于签单日。");
         ensure(input.milestones.every((m) => m.dueOn >= input.signedOn && m.dueOn <= input.deliverOn), "里程碑日期应在签单日与交付日之间。");
         d.milestones = input.milestones.map((m, position) => ({ ...m, position, id: makeId(), doneAt: null }));
-        d.installments = input.installments.map((term, position) => ({ ...term, position, id: makeId() }));
+        d.installments = input.installments.map((term, position) => ({ ...term, position, id: makeId(), followUpOn: null, contactedAt: null }));
         d.stage = "active";
         d.signedOn = input.signedOn;
         d.deliverOn = input.deliverOn;
@@ -178,34 +179,59 @@ export function decide(input: Operation, current: Context, now: string, makeId: 
         d.nextOn = null;
         summary = "确认客户验收 · " + input.acceptedOn;
         break;
+      case "collection": {
+        requireStage("active", "review", "accepted");
+        const term = found(d.installments.find((t) => t.id === input.installmentId));
+        ensure(installmentBalance(d, term.id, term.amount) > 0, "这期已经收清，请核对最新流水。");
+        ensure(!input.nextOn || input.nextOn >= today, "下次催收日期不能早于今天。");
+        d.installments = d.installments.map((t) => t === term ?
+          { ...t, followUpOn: input.nextOn, contactedAt: now } : t);
+        summary = "收款跟进 · " + term.title + (input.nextOn ? " · 下次 " + input.nextOn : " · 按原到期日提醒");
+        break;
+      }
       case "receipt":
+      case "splitReceipt":
       case "cost": {
         requireStage("active", "review", "accepted");
         ensure(input.bookedOn >= d.signedOn! && input.bookedOn <= today, "发生日期应在签单日与今天之间。");
-        let installmentId = null;
-        if (input.kind === "receipt") {
-          const term = found(d.installments.find((s) => s.id === input.installmentId));
-          ensure(input.amount <= installmentBalance(d, term.id, term.amount), "收款超过该期未收金额，请核对流水。", "OVERPAYMENT");
-          installmentId = term.id;
-          summary = "收到" + term.title;
-        } else {
+        const common = { bookedOn: input.bookedOn, note: input.note, createdAt: now, reversalOf: null };
+        if (input.kind === "cost") {
+          d.entries = [...d.entries, {
+            ...common, id: makeId(), flow: "cost", amount: input.amount, installmentId: null, batchId: null,
+          }];
           summary = "登记支出";
+        } else {
+          const parts = input.kind === "receipt" ? [{ installmentId: input.installmentId, amount: input.amount }] : input.allocations;
+          ensure(new Set(parts.map((p) => p.installmentId)).size === parts.length, "同一期款项不能重复分配。");
+          ensure(parts.reduce((sum, p) => sum + p.amount, 0) === input.amount, "分配合计必须等于本次实际到账金额。");
+          const batchId = input.kind === "splitReceipt" ? makeId() : null;
+          const receipts = parts.map(({ installmentId, amount }) => {
+            const term = found(d.installments.find((t) => t.id === installmentId));
+            const balance = installmentBalance(d, installmentId, term.amount);
+            ensure(amount <= balance, "收款超过该期未收金额，请核对流水。", "OVERPAYMENT");
+            if (amount === balance && term.followUpOn) {
+              d.installments = d.installments.map((t) => t === term ? { ...t, followUpOn: null } : t);
+            }
+            return { ...common, id: makeId(), flow: "receipt" as const, installmentId, amount, batchId };
+          });
+          d.entries = [...d.entries, ...receipts];
+          summary = batchId ? "合并收款 · " + parts.length + " 期" : "收到" + d.installments.find((t) => t.id === parts[0].installmentId)!.title;
         }
-        d.entries = [...d.entries, {
-          id: makeId(), flow: input.kind, amount: input.amount, installmentId,
-          bookedOn: input.bookedOn, note: input.note, createdAt: now, reversalOf: null,
-        }];
         summary += " · " + money(input.amount) + " · " + input.bookedOn;
         break;
       }
       case "reverse": {
         requireStage("active", "review", "accepted");
         const entry = found(d.entries.find((e) => e.id === input.entryId));
-        ensure(!entry.reversalOf && !d.entries.some((e) => e.reversalOf === entry.id), "该笔流水无法重复冲正。");
-        d.entries = [...d.entries, {
-          ...entry, id: makeId(), amount: -entry.amount, reversalOf: entry.id, note: input.note, createdAt: now,
-        }];
-        summary = "冲正" + (entry.flow === "receipt" ? "收款" : "支出") + " · " + money(entry.amount) + " · " + entry.bookedOn;
+        const originals = correctionGroup(d.entries, entry);
+        const reversed = new Set(d.entries.map((e) => e.reversalOf));
+        ensure(!entry.reversalOf && originals.every((e) => !reversed.has(e.id)), "该笔流水无法重复冲正。");
+        d.entries = [...d.entries, ...originals.map((e) => ({
+          ...e, id: makeId(), amount: -e.amount, reversalOf: e.id, note: input.note, createdAt: now,
+        }))];
+        const total = originals.reduce((sum, e) => sum + e.amount, 0);
+        summary = "冲正" + (entry.batchId ? "合并收款 · " + originals.length + " 期" : entry.flow === "receipt" ? "收款" : "支出") +
+          " · " + money(total) + " · " + entry.bookedOn;
         break;
       }
       default: {

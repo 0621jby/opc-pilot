@@ -18,7 +18,9 @@ export async function createLocalPostgres(localDir: string, password: string, po
     const instance = new EmbeddedPostgres({
       databaseDir: resolve(localDir, "postgres"), user: "opc", password, port,
       authMethod: "scram-sha-256", persistent: true, createPostgresUser: false,
-      initdbFlags: ["--encoding=UTF8", "--locale=C"], postgresFlags: ["-h", "127.0.0.1"],
+      initdbFlags: ["--encoding=UTF8", "--locale=C"],
+      // All clients use loopback TCP. Avoid a shared /tmp socket and its host permissions.
+      postgresFlags: ["-h", "127.0.0.1", "-c", "unix_socket_directories="],
     });
     return {
       initialise: () => instance.initialise(), start: () => instance.start(), stop: () => instance.stop(),

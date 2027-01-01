@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/components/operations/platform";
 import { useRef, useState } from "react";
 import {
   ArrowUpRight, Banknote, CalendarClock, Check, ChevronRight, Circle, CircleCheck, Clock3, FileCheck2, FileText,
@@ -9,6 +9,7 @@ import {
 import type { Deal, Operation } from "@/modules/operations/model";
 import type { DealSummary } from "@/modules/operations/report";
 import { installmentBalance } from "@/modules/operations/decide";
+import { openTerms } from "@/modules/operations/collections";
 import { businessDay, money } from "@/modules/operations/values";
 import { DeskError, Nav, useDesk, useDetail, type Detail } from "./context";
 import { Avatar, Due, Empty, Header, Progress, SectionHead, Segments, StagePill } from "./common";
@@ -83,18 +84,30 @@ function Milestones({ deal, summary }: { deal: Deal; summary: DealSummary }) {
 function Financials({ deal }: { deal: Deal }) {
   const { open, book } = useDesk();
   const reversals = new Set(deal.entries.map((e) => e.reversalOf));
+  const firstInBatch = new Map<string, string>();
+  for (const e of deal.entries) if (e.batchId && !e.reversalOf) firstInBatch.set(e.batchId, e.id);
+  const unpaid = openTerms(deal);
   return <>
     <section className="op-card">
-      <SectionHead title="收款计划"><button className="op-btn small" onClick={() => open({ kind: "cost", deal })}><Minus size={15}/>登记支出</button></SectionHead>
+      <SectionHead title="收款计划">
+        <div className="op-actions">
+          <button className="op-btn small" onClick={() => open({ kind: "statement", clientId: deal.clientId })}><FileText size={15}/>客户对账单</button>
+          <button className="op-btn small" onClick={() => open({ kind: "cost", deal })}><Minus size={15}/>登记支出</button>
+          {unpaid.length > 1 && <button className="op-btn small primary" onClick={() => open({ kind: "splitReceipt", deal })}><HandCoins size={16}/>合并收款</button>}
+        </div>
+      </SectionHead>
       {deal.installments.map((term) => {
         const remaining = installmentBalance(deal, term.id, term.amount);
         return <div key={term.id} className="op-term">
-          <div className="op-cell"><strong>{term.title} · {money(term.amount)}</strong><small>{term.dueOn} 到期</small></div>
+          <div className="op-cell"><strong>{term.title} · {money(term.amount)}</strong><small>{term.dueOn} 到期</small>
+            {remaining > 0 && term.followUpOn && <small className="op-follow-date">下次催收 {term.followUpOn}</small>}
+          </div>
           {remaining ? <>
             <div className="op-cell"><strong>待收 {money(remaining)}</strong><Due today={book.today} date={term.dueOn}/></div>
             <div className="op-actions">
               <button className="op-icon" title="收款改期" aria-label={"收款改期 " + term.title} onClick={() => open({ kind: "reschedule", deal, target: "installment", targetId: term.id })}><CalendarClock size={16}/></button>
               <button className="op-btn small" onClick={() => open({ kind: "draft", deal, installmentId: term.id })}>拟提醒</button>
+              <button className="op-btn small" onClick={() => open({ kind: "collection", deal, installmentId: term.id })}>记录跟进</button>
               <button className="op-btn small primary" onClick={() => open({ kind: "receipt", deal, installmentId: term.id })}><Banknote size={15}/>登记收款</button>
             </div>
           </> : <span className="op-stage green">已收清</span>}
@@ -106,11 +119,13 @@ function Financials({ deal }: { deal: Deal }) {
         <i className={"op-symbol " + (e.flow === "cost" ? "orange" : "green")}>{e.flow === "cost" ? <ReceiptText size={17}/> : <HandCoins size={17}/>}</i>
         <div className="op-cell">
           <strong>{e.flow === "receipt" ? "收款 · " + deal.installments.find((t) => t.id === e.installmentId)?.title : "支出"}
+            {e.batchId && " · 合并 #" + e.batchId.slice(-8).toUpperCase()}
             {e.reversalOf ? " · 冲正" : reversals.has(e.id) ? " · 已冲正" : ""}</strong>
           <small>{e.bookedOn} {e.note && " · " + e.note}</small>
         </div>
         <b>{money(e.amount, true)}</b>
-        {!e.reversalOf && !reversals.has(e.id) && <button className="op-link" onClick={() => open({ kind: "reverse", deal, entry: e })}>冲正</button>}
+        {!e.reversalOf && !reversals.has(e.id) && (!e.batchId || firstInBatch.get(e.batchId) === e.id) &&
+          <button className="op-link" onClick={() => open({ kind: "reverse", deal, entry: e })}>{e.batchId ? "整笔冲正" : "冲正"}</button>}
       </div>) : <Empty title="尚未登记收支" icon={ReceiptText}/>}
     </section>
   </>;
@@ -139,7 +154,9 @@ function QuoteList({ deal }: { deal: Deal }) {
   const { open, book, clients } = useDesk();
   const latest = deal.quotes.at(-1);
   return <section className="op-card">
-    <SectionHead title="报价记录" count={deal.quotes.length}/>
+    <SectionHead title="报价记录" count={deal.quotes.length}>
+      {deal.quotes.length > 1 && <button className="op-link" onClick={() => open({ kind: "compare", deal })}>对比版本 <ChevronRight size={14}/></button>}
+    </SectionHead>
     {latest && deal.stage === "quoted" && (latest.validUntil < book.today || clients.get(deal.clientId)?.name !== latest.customer) &&
       <p role="alert" className="op-warning">{latest.validUntil < book.today ? "报价已过期" : "客户名称已变更"}，更新报价后才能签单。</p>}
     {latest ? [...deal.quotes].reverse().map((q) => <button key={q.id} className="op-quote-link" onClick={() => open({ kind: "quoteSheet", quote: q })}>
@@ -179,7 +196,13 @@ function DealDetails({ item }: { item: Detail }) {
     </section>
     <div className="op-controls">
       <Segments label="业务内容" selected={currentTab} items={entries} change={(tab) => go({ view: "deal", id: deal.id, tab })}/>
-      {deal.stage !== "lost" && <button className="op-link" onClick={() => open({ kind: "draft", deal })}><MessageSquareText size={15}/>拟沟通稿</button>}
+      <div className="op-actions">
+        <Nav className="op-link" to={{ view: "assistant", id: deal.id,
+          tab: !signed ? "sales" : currentTab === "finance" || deal.stage === "accepted" ? "finance" : "project" }}>
+          <Sparkles size={15}/>问 AI
+        </Nav>
+        {deal.stage !== "lost" && <button className="op-link" onClick={() => open({ kind: "draft", deal })}><MessageSquareText size={15}/>拟沟通稿</button>}
+      </div>
     </div>
     {currentTab === "finance" ? <Financials deal={deal}/> : currentTab === "history" ?
       <section className="op-card"><ActivityLog dealId={deal.id}/></section> :

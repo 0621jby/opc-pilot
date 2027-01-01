@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleDashed, Copy, Search, X, type LucideIcon } from "lucide-react";
 import { stages, type Client, type Stage } from "@/modules/operations/model";
 import { PAGE_SIZE, isClosed, type DealSummary } from "@/modules/operations/report";
-import { relativeDay } from "@/modules/operations/values";
+import { clientKey, relativeDay } from "@/modules/operations/values";
 import { Nav, useDesk } from "./context";
 import type { Destination } from "./navigation";
 
@@ -97,31 +97,58 @@ export function Dialog({ title, children, close, wide, busy = false, sheet = fal
 export function CopyButton({ text, label = "复制" }: { text: string; label?: string }) {
   const [status, setStatus] = useState("");
   useEffect(() => { if (!status) return; const timer = setTimeout(() => setStatus(""), 2500); return () => clearTimeout(timer); }, [status]);
-  return <button className="op-btn" type="button" onClick={async () => {
+  return <button className="op-btn" type="button" aria-label={status || label} onClick={async () => {
     try { await navigator.clipboard.writeText(text); setStatus("已复制"); }
     catch { setStatus("请手动选中复制"); }
   }}>{status === "已复制" ? <Check size={16}/> : <Copy size={16}/>}<span role="status">{status || label}</span></button>;
 }
 
 export function Finder({ close }: { close: () => void }) {
-  const { book, clients } = useDesk();
+  const { book, clients, go } = useDesk();
+  const id = useId();
   const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
+  const [index, setIndex] = useState(0);
+  const q = clientKey(query);
   const hits = [
-    ...book.deals.filter((d) => (d.title + " " + clients.get(d.clientId)?.name).toLowerCase().includes(q)).slice(0, 8).map((d) =>
+    ...book.deals.filter((d) => clientKey(d.title + " " + clients.get(d.clientId)?.name).includes(q)).map((d) =>
       ({ id: d.id, to: { view: "deal", id: d.id } as const, title: d.title, detail: clients.get(d.clientId)?.name, type: stages[d.stage] })),
-    ...book.clients.filter((c) => [c.name, c.contact, c.channel].join(" ").toLowerCase().includes(q)).slice(0, 6).map((c) =>
+    ...book.clients.filter((c) => clientKey([c.name, c.contact, c.channel].join(" ")).includes(q)).map((c) =>
       ({ id: c.id, to: { view: "client", id: c.id } as const, title: c.name, detail: c.contact, type: "客户" })),
   ];
+  const rank = (title: string) => {
+    const value = clientKey(title);
+    return value === q ? 0 : value.startsWith(q) ? 1 : value.includes(q) ? 2 : 3;
+  };
+  if (q) hits.sort((a, b) => rank(a.title) - rank(b.title));
+  const visible = q ? hits.slice(0, 20) :
+    [...hits.filter((h) => h.to.view === "deal").slice(0, 7), ...hits.filter((h) => h.to.view === "client").slice(0, 5)];
+  const selected = visible[index];
   return <Dialog title="搜索客户与业务" close={close}>
     <div className="op-dialog-body op-finder">
       <div className="op-search"><Search size={17}/><input data-autofocus type="search" placeholder="客户、联系人、业务名称" aria-label="搜索关键词" maxLength={100} value={query}
-        onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.closest(".op-finder")?.querySelector("a")?.click();
+        aria-activedescendant={selected && id + "-" + index} aria-controls={id} aria-autocomplete="list"
+        onChange={(e) => { setQuery(e.target.value); setIndex(0); document.getElementById(id)?.scrollTo(0, 0); }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Escape") { e.preventDefault(); close(); return; }
+          if (!visible.length) return;
+          if (e.key === "Enter" && selected) { e.preventDefault(); go(selected.to); return; }
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
+          const next = (index + (e.key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length;
+          setIndex(next);
+          document.getElementById(id + "-" + next)?.scrollIntoView({ block: "nearest" });
         }}/></div>
-      {hits.length ? hits.map((hit) => <Nav className="op-find-result" key={hit.id} to={hit.to}>
-        <Avatar name={hit.title}/><div><strong>{hit.title}</strong><small>{hit.detail}</small></div><span>{hit.type}</span><ArrowUpRight size={15}/>
-      </Nav>) : <Empty title="没有匹配的客户或业务"/>}
+      <div className="op-find-label" aria-live="polite"><span>{q ? "找到 " + hits.length + " 条" + (hits.length > visible.length ? "，显示前 " + visible.length + " 条" : "") : "最近的业务和客户"}</span>
+        <span>↑ ↓ 选择　Enter 打开</span>
+      </div>
+      <div className="op-find-options" id={id} role="listbox" aria-label="搜索结果">
+        {visible.map((hit, i) => <button type="button" role="option" aria-selected={index === i} id={id + "-" + i} tabIndex={-1}
+          className="op-find-result" key={hit.to.view + hit.id} onClick={() => go(hit.to)}>
+          <Avatar name={hit.title}/><div><strong>{hit.title}</strong><small>{hit.detail}</small></div><span>{hit.type}</span><ArrowUpRight size={15}/>
+        </button>)}
+      </div>
+      {!visible.length && <Empty title="没有匹配的客户或业务"/>}
     </div>
   </Dialog>;
 }

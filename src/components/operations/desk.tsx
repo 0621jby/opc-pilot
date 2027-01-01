@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { navigate, sampleRoot, useSearchParams } from "@/components/operations/platform";
 import { Check, X } from "lucide-react";
 import { Frame } from "../app-shell";
 import { actions, samplePortfolio, type Portfolio } from "@/modules/operations/report";
@@ -10,12 +10,16 @@ import { applySample, createSample } from "@/modules/operations/sample";
 import { DeskContext, DeskError, request, type DialogState, type SaveResult } from "./context";
 import { Finder, Dialog } from "./common";
 import { route, views, type Destination, type View } from "./navigation";
-import { Dashboard, Briefing } from "./overview";
+import { Dashboard } from "./overview";
+import { Assistant } from "./assistant";
+import { Briefing } from "./briefing";
+import { CompareDialog } from "./quote-history";
 import { Agenda, Clients, ClientPage, Pipeline, Delivery, Journal } from "./lists";
 import { DealPage } from "./detail";
 import { Ledger } from "./ledger";
 import { OperationsForm } from "./forms";
 import { DocumentPreview, Draft } from "./documents";
+import { QuickAction, StatementDialog } from "./collection-dialogs";
 
 const sampleKey = "opc.sample.v1.";
 type Props = { name: string; initial: Portfolio; day?: never } | { name: string; initial?: never; day: string };
@@ -37,7 +41,7 @@ export function Desk({ name, initial, day }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const [token, setToken] = useState(0);
   const seq = useRef(0);
-  const base = day ? "/demo" : "/dashboard";
+  const base = day ? sampleRoot : "/dashboard";
   useEffect(() => {
     if (!day) return;
     try {
@@ -57,10 +61,7 @@ export function Desk({ name, initial, day }: Props) {
   const go = useCallback((next: Destination, replace = false) => {
     setDialog(null);
     const url = route(base, next);
-    if (url !== window.location.pathname + window.location.search) {
-      if (replace) window.history.replaceState(null, "", url);
-      else window.history.pushState(null, "", url);
-    }
+    navigate(url, replace);
     window.scrollTo(0, 0);
     document.getElementById("content")?.focus({ preventScroll: true });
   }, [base]);
@@ -93,7 +94,7 @@ export function Desk({ name, initial, day }: Props) {
   }, []);
   useEffect(() => {
     if (location.tab === "search") {
-      window.history.replaceState(null, "", base);
+      navigate(base, true);
       setDialog({ kind: "search" });
     }
   }, [base, location.tab]);
@@ -148,6 +149,7 @@ export function Desk({ name, initial, day }: Props) {
   function renderPage() {
     switch (location.view) {
       case "home": return <Dashboard/>;
+      case "assistant": return <Assistant/>;
       case "sales": return <Pipeline/>;
       case "clients": return <Clients/>;
       case "client": return <ClientPage/>;
@@ -163,23 +165,26 @@ export function Desk({ name, initial, day }: Props) {
     if (!dialog) return null;
     switch (dialog.kind) {
       case "search": return <Finder close={close}/>;
+      case "quick": return <QuickAction panel={dialog}/>;
+      case "statement": return <StatementDialog clientId={dialog.clientId}/>;
       case "reset": return <Dialog title="重置示例工作台" close={close}>
         <div className="op-dialog-body">本标签页中的示例修改将丢失。正式账号数据不受影响。</div>
         <div className="op-dialog-foot"><button className="op-btn" onClick={close}>取消</button>
           <button className="op-btn primary" onClick={() => { store(createSample(day!)); go({ view: "home" }, true); setToast("已恢复示例数据"); }}>确认重置</button>
         </div>
       </Dialog>;
+      case "compare": return <CompareDialog deal={dialog.deal}/>;
       case "quoteSheet": return <DocumentPreview quote={dialog.quote}/>;
       case "handover": return <DocumentPreview deal={dialog.deal}/>;
       case "draft": return <Draft deal={dialog.deal} installmentId={dialog.installmentId}/>;
-      default: return <OperationsForm panel={dialog}/>;
+      default: return <OperationsForm key={dialog.kind} panel={dialog}/>;
     }
   }
   return <DeskContext.Provider value={{ name, book, clients, deals, queue, location, sample: preview, token, go, open: setDialog, notice: setToast, reload, save }}>
     <Frame name={name} demo={!!day} active={active} go={go} count={queue.filter((q) => q.date <= book.today).length}
       approvals={book.work.pending} search={() => setDialog({ kind: "search" })} refresh={day ? undefined : reload} refreshing={refreshing} reset={() => setDialog({ kind: "reset" })}>
       {problem && <div role="alert" className="op-error">{problem} <button className="op-link" onClick={() => day ? setProblem("") : reload()}>{day ? "知道了" : "重新加载"}</button></div>}
-      <div className="op-view" key={location.view + (location.id ?? "")}>{renderPage()}</div>
+      <div className="op-view" key={location.view + (location.view === "deal" || location.view === "client" ? location.id ?? "" : "")}>{renderPage()}</div>
       {toast && <div role="status" className="op-toast"><Check size={17}/><span>{toast}</span><button aria-label="关闭提示" onClick={() => setToast("")}><X size={15}/></button></div>}
     </Frame>
     {renderDialog()}

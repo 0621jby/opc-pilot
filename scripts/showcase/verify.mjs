@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium, expect } from "@playwright/test";
+
+const chrome = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const path = resolve(".local/opc31-handoff/offline-check");
+const file = pathToFileURL(resolve("dist", "OPC Pilot 演示.html")).href;
+await mkdir(path, { recursive: true });
+const browser = await chromium.launch({
+  executablePath: process.env.PLAYWRIGHT_CHROME_PATH ?? (existsSync(chrome) ? chrome : undefined),
+});
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", offline: true });
+page.setDefaultTimeout(8000);
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.on("console", (v) => { if (v.type() === "error") errors.push(v.text()); });
+page.on("request", (r) => { if (/^https?:/.test(r.url())) errors.push("Unexpected request: " + r.url()); });
+const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+const link = (name) => page.getByRole("link", { name, exact: typeof name === "string" });
+const modal = page.getByRole("dialog");
+const screenshot = (name) => page.screenshot({ path: resolve(path, name + ".png"), fullPage: true });
+const save = async (name) => {
+  await modal.getByRole("button", { name, exact: true }).click();
+  await expect(modal).toHaveCount(0);
+};
+async function fits() {
+  const overflow = await page.evaluate(() => [document.documentElement,
+    ...document.querySelectorAll(".op-card, .op-view, .op-header, dialog[open], .op-dialog-body, .op-dialog-foot, .story-controls")].filter(
+    el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => [el.className, el.clientWidth, el.scrollWidth]));
+  assert.deepEqual(overflow, []);
+}
+try {
+  await page.goto(file);
+  await expect(page.locator("h1")).toHaveText("工作台");
+  await expect(page.locator('a[href^="/"]')).toHaveCount(0);
+  await fits();
+  await screenshot("home");
+  await link("AI 助手").click();
+  await expect(page.locator(".ai-mode")).toContainText("仅数据分析");
+  await fits();
+  await screenshot("assistant");
+  await button("财务助理").click();
+  await button("未来 30 天的回款怎么安排？").click();
+  await expect(page.locator(".ai-schedule > div")).toHaveCount(3);
+  await fits();
+  await screenshot("assistant-forecast");
+  const incoming = await page.locator(".ai-metrics b").first().innerText();
+  await page.locator(".ai-metrics a").first().click();
+  await expect(page.getByLabel("按到期状态筛选")).toHaveValue("monthAhead");
+  await expect(page.locator(".op-scope-amount strong")).toHaveText(incoming);
+  await page.goBack();
+  await expect(button("财务助理")).toHaveAttribute("aria-pressed", "true");
+  await button("上个月的净流入是多少？").click();
+  await expect(page.locator(".ai-response")).toContainText("¥27,400.00");
+  await page.getByLabel("经营问题").fill("逾期款项");
+  await page.getByLabel("经营问题").press("Enter");
+  await expect(page.locator(".ai-response").last()).toContainText("¥9,000.00");
+  await button("记录收款跟进").click();
+  await expect(modal).toContainText("项目尾款");
+  await expect(modal.getByLabel("跟进结果")).toHaveValue("");
+  await modal.getByRole("button", { name: "取消" }).click();
+  await expect(modal).toHaveCount(0);
+  await fits();
+  await screenshot("assistant-reply");
+  await button("单独分析").first().click();
+  await expect(page.getByLabel("分析范围")).not.toHaveValue("");
+  await button("这笔业务还有多少没收？").click();
+  await expect(page.locator(".ai-response")).toContainText("¥9,000.00");
+  await page.setViewportSize({ width: 360, height: 800 });
+  await fits();
+  await screenshot("assistant-mobile");
+  const id = await page.getByLabel("分析范围").inputValue();
+  await page.getByLabel("经营问题").fill("上个月的收支");
+  await page.getByLabel("经营问题").press("Enter");
+  await expect(page.locator(".ai-metrics")).toContainText("上月实收");
+  await expect(page.locator(".ai-metrics b").first()).toHaveText("¥0.00");
+  await page.getByLabel("经营问题").fill("本月的收支");
+  await page.getByLabel("经营问题").press("Enter");
+  await expect(page.locator(".ai-metrics b").first()).toHaveText("¥13,800.00");
+  const month = (await page.locator(".ai-evidence time").innerText()).slice(0, 7);
+  await page.locator(".ai-metrics a").first().click();
+  await expect(page.getByLabel("流水业务")).toHaveValue(id);
+  await expect(page.getByLabel("流水月份")).toHaveValue(month);
+  await expect(page.getByLabel("流水类型")).toHaveValue("receipt");
+  await expect(page.locator(".op-ledger-stats b").first()).toHaveText("¥13,800");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await link("经营简报").click();
+  await link(/交付中 4 项/).click();
+  await expect(page.locator(".op-delivery-table .op-table-row")).toHaveCount(4);
+  await page.goBack();
+  await expect(page.locator("h1")).toHaveText("经营简报");
+  await button("上月简报").click();
+  await expect(page.locator(".op-monthly-grid")).toContainText("¥36,100");
+  await link(/查看.*支出流水/).click();
+  await page.reload();
+  await expect(page.getByLabel("流水类型")).toHaveValue("cost");
+  const [csv] = await Promise.all([page.waitForEvent("download"), button("导出 CSV").click()]);
+  assert.match(await readFile(await csv.path(), "utf8"), /8[7]00\.00/);
+  await page.keyboard.press("Control+k");
+  await modal.getByRole("searchbox").fill("装备租赁平台");
+  await modal.getByRole("searchbox").press("Enter");
+  await expect(page.locator("h1")).toHaveText("装备租赁平台");
+  await screenshot("quote");
+  await button("确认签单").click();
+  await modal.getByRole("checkbox").check();
+  await save("签单并创建交付");
+  await button("收支明细").click();
+  await button("合并收款").click();
+  await modal.getByLabel("实际到账（元）").fill("16000.10");
+  await save("确认到账分配");
+  await expect(page.locator(".op-summary")).toContainText("¥11,999.90");
+  await screenshot("split");
+  await page.reload();
+  await expect(page.locator(".op-summary")).toContainText("¥11,999.90");
+  await button("客户对账单").click();
+  await expect(modal).toContainText("¥11,999.90");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 360, height: 800 });
+  await fits();
+  await screenshot("split-mobile");
+  await button("展开导航").click();
+  await button("重置示例").click();
+  await save("确认重置");
+  await expect(page.locator("h1")).toHaveText("工作台");
+  await fits();
+  await screenshot("home-mobile");
+  assert.deepEqual(errors, []);
+  console.info("PASS offline · assistant, filters, history, CSV, search, sign, split receipt, statement, refresh, reset, mobile, no external requests");
+} catch (err) {
+  console.error(errors);
+  await screenshot("failure").catch(() => {});
+  throw err;
+} finally {
+  await browser.close();
+}

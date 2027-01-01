@@ -1,12 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useListState, validPage } from "./list-state";
+import { CalendarDownload } from "./calendar-download";
 import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, FileText, Flag, History, ListChecks, MessageSquareText, Pencil, Plus, UsersRound, type LucideIcon } from "lucide-react";
 import { businessDay, money, monthAt, offset, stamp } from "@/modules/operations/values";
 import type { Client } from "@/modules/operations/model";
 import { isClosed, isDelivering, isOpen, taskNames, type ActionItem, type DealSummary, type TaskKind } from "@/modules/operations/report";
 import { Avatar, Customer, Due, Empty, Header, Pagination, Progress, SearchField, SectionHead, Segments, StagePill } from "./common";
-import { Nav, useDesk, useHistory } from "./context";
+import { Nav, useDesk, useHistory, type QuickIntent } from "./context";
 
 const actionIcons: Record<TaskKind, LucideIcon> = {
   follow: MessageSquareText, expiry: FileText, milestone: Flag, delivery: ListChecks, review: CalendarCheck, receipt: CircleDollarSign,
@@ -15,27 +17,39 @@ const actionTones: Record<TaskKind, string> = { follow: "violet", expiry: "gold"
 const match = (q: string, ...fields: (string | undefined)[]) => fields.join(" ").toLowerCase().includes(q.trim().toLowerCase());
 const size = 15;
 
+const intentFor: Record<TaskKind, [QuickIntent, string]> = {
+  receipt: ["collection", "跟进"], milestone: ["finish", "完成"], delivery: ["submit", "提交"],
+  review: ["accept", "验收"], follow: ["follow", "跟进"], expiry: ["quote", "更新"],
+};
 export function ActionList({ items, compact }: { items: ActionItem[]; compact?: boolean }) {
-  const { clients, book } = useDesk();
+  const { clients, book, open } = useDesk();
   if (!items.length) return <Empty title="没有待处理的事项" icon={CheckCircle2}/>;
   return <div className={"op-action-list" + (compact ? " compact" : "")}>
     {items.map((a) => {
       const Icon = actionIcons[a.kind];
       const customer = clients.get(a.deal.clientId)!;
-      return <Nav key={a.key} to={{ view: "deal", id: a.deal.id, tab: a.kind === "receipt" ? "finance" : undefined }} className="op-action-item">
+      const [intent, label] = intentFor[a.kind];
+      const term = a.kind === "receipt" ? a.deal.installments.find((t) => t.id === a.id) : null;
+      const quick = (action: QuickIntent) => open({ kind: "quick", intent: action, dealId: a.deal.id, version: a.deal.version, targetId: a.id });
+      return <div key={a.key} className="op-action-row">
+        <Nav to={{ view: "deal", id: a.deal.id, tab: a.kind === "receipt" ? "finance" : undefined }} className="op-action-item">
         <i className={"op-symbol " + actionTones[a.kind]}><Icon size={17}/></i>
-        <div className="op-cell"><strong>{a.kind === "receipt" ? "收取" : ""}{a.title} {a.amount && money(a.amount)}</strong>
+        <div className="op-cell"><strong>{term ? term.followUpOn ? "跟进" : "收取" : ""}{a.title} {a.amount && <span className="op-action-amount">{money(a.amount)}</span>}</strong>
           <small>{customer.name} · {a.deal.title}</small></div>
         {!compact && <span className="op-hide-small">{taskNames[a.kind]}</span>}
         <Due date={a.date} today={book.today}/>
-        {!compact && <ArrowUpRight size={16}/>}
-      </Nav>;
+        </Nav>
+        <div className="op-agenda-actions">
+          {!compact && term && <button className="op-btn small" onClick={() => quick("receipt")} aria-label={"登记收款 · " + customer.name + " · " + a.title}>入账</button>}
+          <button className="op-do" aria-label={label + " · " + customer.name + " · " + a.title} onClick={() => quick(intent)}>{label}</button>
+        </div>
+      </div>;
     })}
   </div>;
 }
-function Calendar({ selected, onSelect }: { selected: string; onSelect: (s: string) => void }) {
-  const { book, queue } = useDesk();
-  const [month, setMonth] = useState(book.today.slice(0, 7));
+function Calendar({ selected, onSelect, queue }: { selected: string; onSelect: (s: string) => void; queue: ActionItem[] }) {
+  const { book } = useDesk();
+  const [month, setMonth] = useState((selected || book.today).slice(0, 7));
   const first = month + "-01";
   const start = offset(first, -((new Date(first).getUTCDay() + 6) % 7));
   const counts = new Map<string, number>();
@@ -59,23 +73,55 @@ function Calendar({ selected, onSelect }: { selected: string; onSelect: (s: stri
     <button className="op-link" onClick={() => { setMonth(book.today.slice(0, 7)); onSelect(book.today); }}>回到今天</button>
   </section>;
 }
+const groupsOfTasks = {
+  all: "全部类型", leads: "商机与报价", delivery: "交付与验收", receipt: "收款",
+};
+const agendaRanges = [["all", "全部"], ["late", "已逾期"], ["today", "今天"], ["week", "近 7 天"]] as const;
 export function Agenda() {
-  const { book, queue } = useDesk();
-  const [filter, setFilter] = useState("all");
-  const [page, setPage] = useState(1);
-  const [day, setDay] = useState("");
-  const late = queue.filter((a) => a.date < book.today);
-  const rows = day ? queue.filter((a) => a.date === day) : filter === "late" ? late :
-    filter === "week" ? queue.filter((a) => a.date >= book.today && a.date < offset(book.today, 7)) : queue;
+  const { book, queue, clients } = useDesk();
+  const { params, update, page: requested, setPage } = useListState();
+  const range = params.get("range") ?? "";
+  const filter = range === "upcoming" || agendaRanges.some(([key]) => key === range) ? range : "all";
+  const input = params.get("day") ?? "";
+  const day = /^(?:19|20|21|22)\d\d-(0[1-9]|1[012])-(0[1-9]|[12]\d|3[01])$/.test(input) && offset(input, 0) === input ? input : "";
+  const kind = params.get("kind") ?? "";
+  const group = Object.hasOwn(groupsOfTasks, kind) ? kind : "all";
+  const account = params.get("customer") ?? "";
+  const customer = clients.has(account) ? account : "";
+  const filtered = queue.filter((a) => (!customer || a.deal.clientId === customer) && (group === "all" ||
+    (group === "leads" && ["follow", "expiry"].includes(a.kind)) ||
+    (group === "delivery" && ["milestone", "delivery", "review"].includes(a.kind)) ||
+    (group === "receipt" && a.kind === "receipt")));
+  const today = filtered.filter((a) => a.date === book.today);
+  const late = filtered.filter((a) => a.date < book.today);
+  const end = offset(book.today, 7);
+  const rows = day ? filtered.filter((a) => a.date === day) : filter === "late" ? late :
+    filter === "today" ? today : filter === "week" ? filtered.filter((a) => a.date >= book.today && a.date < end) :
+    filter === "upcoming" ? filtered.filter((a) => a.date < end) : filtered;
+  const page = validPage(requested, rows.length, size);
   const list = rows.slice((page - 1) * size, page * size);
   const groups = Map.groupBy(list, (a) => a.date);
   return <>
-    <Header title="待办日程" subtitle={queue.filter((a) => a.date === book.today).length + " 项今天到期，" + late.length + " 项已逾期"}/>
+    <Header title="待办日程" subtitle={today.length + " 项今天到期，" + late.length + " 项已逾期"}>
+      <CalendarDownload items={rows}/>
+    </Header>
+    <div className="op-controls">
+      <Segments label="日期筛选" items={agendaRanges}
+        selected={day ? "" : filter} change={(v) => update({ range: v === "all" ? "" : v, day: "" })}/>
+      <div className="op-actions">
+        <select className="op-select" aria-label="待办类型" value={group} onChange={(e) => update({ kind: e.target.value === "all" ? "" : e.target.value })}>
+          {Object.entries(groupsOfTasks).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+        </select>
+        <select className="op-select" aria-label="待办客户" value={customer} onChange={(e) => update({ customer: e.target.value })}>
+          <option value="">全部客户</option>{book.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </div>
+    </div>
     <div className="op-agenda-grid">
       <section className="op-card">
-        <SectionHead title={day || "待处理"}>
-          <Segments label="日期筛选" items={[[ "all", "全部" ], [ "late", "已逾期" ], [ "week", "近 7 天" ]]}
-            selected={day ? "" : filter} change={(v) => { setFilter(v); setDay(""); setPage(1); }}/>
+        <SectionHead title={day || (filter === "upcoming" ? "逾期及未来 7 天" : "待处理")} count={rows.length}>
+          {(day || customer || group !== "all" || filter !== "all") &&
+            <button className="op-link" onClick={() => update({ day: "", range: "", customer: "", kind: "" })}>清除筛选</button>}
         </SectionHead>
         {list.length ? Array.from(groups, ([date, items]) => <div key={date}>
           {!day && <div className="op-group-label">{date === book.today ? "今天" : date} · {items.length}</div>}
@@ -83,7 +129,7 @@ export function Agenda() {
         </div>) : <Empty title="这段时间没有待办" icon={CalendarCheck}/>}
         <Pagination total={rows.length} current={page} size={size} onChange={setPage}/>
       </section>
-      <Calendar selected={day} onSelect={(day) => { setDay(day); setPage(1); }}/>
+      <Calendar key={day} queue={filtered} selected={day} onSelect={(day) => update({ day, range: "" })}/>
     </div>
   </>;
 }
@@ -127,22 +173,24 @@ function LeadRows({ deals }: { deals: DealSummary[] }) {
 
 function BusinessList({ signed }: { signed: boolean }) {
   const { book, clients } = useDesk();
-  const [filter, setFilter] = useState("open");
+  const { params, page: requested, update, setPage } = useListState();
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
   const all = book.deals.filter((d) => !!d.signedOn === signed && match(search, d.title, clients.get(d.clientId)?.name));
   const selected = (d: DealSummary, v: string) => v === "open" ? signed ? isDelivering(d) : isOpen(d) :
     v === "settled" ? isClosed(d) : v === "due" ? d.stage === "accepted" && d.remaining > 0 : d.stage === v;
   const filters = signed ? [["open", "进行中"], ["review", "待验收"], ["due", "验收未结"], ["settled", "已结清"]] :
     [["open", "在跟"], ["lead", "未报价"], ["quoted", "已报价"], ["lost", "已关闭"]];
+  const stage = params.get("stage") ?? "";
+  const filter = filters.some(([v]) => v === stage) ? stage : "open";
   const rows = all.filter((d) => selected(d, filter));
+  const page = validPage(requested, rows.length, size);
   const visible = rows.slice((page - 1) * size, page * size);
   const sum = rows.reduce((n, d) => n + d.amount, 0);
   return <>
     <Header title={signed ? "项目交付" : "商机报价"} subtitle={rows.length + (signed ? " 个项目 · 签单总额 " : " 个商机 · 预计金额 ") + money(sum)}><NewDeal/></Header>
     <div className="op-controls">
       <Segments label="业务阶段" items={filters.map(([v, label]) => [v, label, all.filter((d) => selected(d, v)).length] as const)}
-        selected={filter} change={(v) => { setFilter(v); setPage(1); }}/>
+        selected={filter} change={(v) => update({ stage: v === "open" ? "" : v })}/>
       <SearchField label="搜索业务或客户" query={search} onChange={(v) => { setSearch(v); setPage(1); }}/>
     </div>
     <section className="op-card">
@@ -166,8 +214,9 @@ function totals(rows: DealSummary[]) {
 export function Clients() {
   const { book, open } = useDesk();
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
+  const { page: requested, setPage } = useListState();
   const customers = book.clients.filter((c) => match(query, c.name, c.contact, c.channel));
+  const page = validPage(requested, customers.length, size);
   const groups = useMemo(() => Map.groupBy(book.deals, (d) => d.clientId), [book.deals]);
   return <>
     <Header title="客户管理" subtitle={"共 " + customers.length + " 位客户"}>
@@ -197,6 +246,7 @@ function ClientDetails({ client }: { client: Client }) {
   const info = totals(related);
   return <>
     <Header back={{ to: { view: "clients" }, label: "客户管理" }} title={client.name} subtitle={[client.contact, client.channel].filter(Boolean).join(" · ")}>
+      {!!signed.length && <button className="op-btn" onClick={() => open({ kind: "statement", clientId: client.id })}><FileText size={15}/>客户对账单</button>}
       <button className="op-btn" onClick={() => open({ kind: "editClient", client })}><Pencil size={15}/>编辑资料</button><NewDeal clientId={client.id}/>
     </Header>
     <section className="op-card op-summary">

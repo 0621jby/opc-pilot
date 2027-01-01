@@ -43,7 +43,10 @@ export const operationSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("submit"), ...subject, note: text(1500, true), nextOn: date }),
   z.strictObject({ kind: z.literal("revise"), ...subject, note: text(100, true), dueOn: date }),
   z.strictObject({ kind: z.literal("accept"), ...subject, note: text(1500, true), acceptedOn: date }),
+  z.strictObject({ kind: z.literal("collection"), ...subject, installmentId: id, note: text(1000, true), nextOn: date.nullable() }),
   z.strictObject({ kind: z.literal("receipt"), ...subject, ...booking, installmentId: id }),
+  z.strictObject({ kind: z.literal("splitReceipt"), ...subject, ...booking,
+    allocations: z.array(z.strictObject({ installmentId: id, amount })).min(2).max(12) }),
   z.strictObject({ kind: z.literal("cost"), ...subject, ...booking, note: text(500, true) }),
   z.strictObject({ kind: z.literal("reverse"), ...subject, entryId: id, note: text(500, true) }),
 ]);
@@ -59,10 +62,13 @@ export type Quote = {
   lines: Line[]; terms: string; amount: number; validUntil: string; createdAt: string;
 };
 export type Milestone = { id: string; title: string; dueOn: string; doneAt: string | null; position: number };
-export type Installment = { id: string; title: string; dueOn: string; amount: number; position: number };
+export type Installment = {
+  id: string; title: string; dueOn: string; amount: number; position: number;
+  followUpOn: string | null; contactedAt: string | null;
+};
 export type Entry = {
   id: string; amount: number; installmentId: string | null; note: string; flow: Flow;
-  bookedOn: string; reversalOf: string | null; createdAt: string;
+  bookedOn: string; reversalOf: string | null; batchId: string | null; createdAt: string;
 };
 export type DealHeader = Header & {
   title: string; stage: Stage; clientId: string; projectId: string | null; amount: number;

@@ -30,8 +30,8 @@ const testEnvironment = {
   AI_PROVIDER: "mock", WORKER_POLL_INTERVAL_MS: "1000",
 } as const;
 
-function run(script: string, args: string[]) {
-  const child = spawnSync(process.execPath, [resolve(script), ...args], {
+function run(script: string, args: string[], typescript = false) {
+  const child = spawnSync(process.execPath, [...(typescript ? ["--import", "tsx"] : []), resolve(script), ...args], {
     cwd: process.cwd(), windowsHide: true, stdio: "inherit",
     env: testEnvironment,
   });
@@ -49,7 +49,7 @@ try {
     run("node_modules/vitest/vitest.mjs", ["run", "--project", "integration"]);
   } else {
     await prepareStandalone();
-    run("node_modules/tsx/dist/cli.mjs", ["prisma/seed.ts"]);
+    run("prisma/seed.ts", [], true);
     worker = spawn(process.execPath, ["--import", "tsx", resolve("src/worker/index.ts")], {
       windowsHide: true, stdio: "inherit", env: testEnvironment,
     });
@@ -69,7 +69,8 @@ try {
       await setTimeout(250);
     }
     if (!ready) throw new Error("Test command failed: production server readiness");
-    run("node_modules/@playwright/test/cli.js", ["test"]);
+    run("node_modules/@playwright/test/cli.js", process.env.OPC_ASSISTANT_TEST === "1"
+      ? ["test", "assistant.spec.ts", "--grep", "本机推理"] : ["test"]);
   }
 } catch (error) {
   console.error(error instanceof Error && error.message.startsWith("Test command") ? error.message : "Integration database setup or cleanup failed. Check local PostgreSQL.");

@@ -1,4 +1,4 @@
-import { test, after } from "node:test";
+import { test, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createDatabase } from "../../src/lib/database";
@@ -6,7 +6,7 @@ import { createDelivery, mutateDelivery, deliveryPage, launchDelivery, downloadD
 import { factoryConfig, hash } from "../../src/modules/software-factory/config";
 import { changeCodeTask, stableReport } from "../../src/modules/software-factory/service";
 import { specificationHash } from "../../src/modules/app-delivery/contracts";
-import { runDeliveryQueue } from "../../src/modules/app-delivery/worker";
+import { monitorDeliveries, runDeliveryQueue } from "../../src/modules/app-delivery/worker";
 import { readLocalBindings } from "../../src/modules/software-factory/config";
 import { openWorkspace, prepareWorkspace, freezeCandidate } from "../../src/modules/software-factory/workspace";
 import { writeFile } from "node:fs/promises";
@@ -14,6 +14,21 @@ import { join } from "node:path";
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/opc_app_test_[a-f0-9]{32}$/.test(new URL(url).pathname)) throw Error("Use pnpm test:apps");
 const db = createDatabase(url); after(() => db.$disconnect());
+// Non-Windows hosts must still reject the real executor. Then use the existing
+// demo task mode to exercise the same database, Git, preview and review paths.
+const native = process.platform === "win32";
+const watch = native ? runDeliveryQueue : monitorDeliveries;
+const originalMode = process.env.OPC_FACTORY_MODE;
+afterEach(() => { process.env.OPC_FACTORY_MODE = originalMode; });
+async function launchFixture(id: string) {
+  if (!native) {
+    await assert.rejects(launchDelivery(db, id), { code: "FACTORY_DISABLED" });
+    process.env.OPC_FACTORY_MODE = "demo";
+  }
+  await launchDelivery(db, id);
+  const task = await db.codeTask.findFirstOrThrow({ where: { projectId: id } });
+  assert.equal(task.mode, native ? "codex" : "demo");
+}
 const spec = { name: "真实独立项目", summary: "一个可以添加任务并在刷新后保留内容的本地清单。", features: ["添加任务", "浏览器保存"], constraints: ["不使用外部依赖"] };
 const acceptance = [{ id: "add", title: "添加任务", steps: [{ action: "text", target: "list", value: "hello" }] },
   { id: "persist", title: "刷新后数据还在", steps: [{ action: "reload" }, { action: "text", target: "list", value: "hello" }] }];
@@ -35,7 +50,7 @@ test("new app membership, frozen confirmation, independent source and existing c
   await assert.rejects(db.appDelivery.update({ where: { projectId: created.id }, data: { specification: { ...spec, name: "未经确认的变化" } } }), /immutable/);
   await assert.rejects(mutateDelivery(db, user.id, created.id, { action: "replan", revision: frozen.app.revision }), { code: "SPEC_FROZEN" });
   await assert.rejects(mutateDelivery(db, user.id, created.id, { action: "confirm", revision: frozen.app.revision, specification: spec, acceptance, authorized: true }), { code: "NOT_READY" });
-  await launchDelivery(db, created.id);
+  await launchFixture(created.id);
   const launched = await deliveryPage(db, user.id, created.id);
   assert.ok(launched.app.codeTaskId); assert.equal(launched.code?.task.status, "queued");
   assert.equal(await db.task.count({ where: { projectId: created.id, key: "app_confirmation" } }), 1, "one real human confirmation checkpoint");
@@ -57,7 +72,7 @@ test("new app membership, frozen confirmation, independent source and existing c
   }
   await failedCandidate(1);
   const abort = new AbortController();
-  const scheduling = runDeliveryQueue(db, "repair-fixture", abort.signal);
+  const scheduling = watch(db, "repair-fixture", abort.signal);
   try {
     for (let i = 0; i < 40; i++) {
       if ((await db.codeTask.findUniqueOrThrow({ where: { id: task.id } })).status === "queued") break;
@@ -77,7 +92,7 @@ test("stopped preview means its actual listener is closed, and restart waits for
   const { id } = await createDelivery(db, user.id, { idea: "创建一个能在本机启动和停止的任务清单。", requestKey: randomUUID() });
   await db.appDelivery.update({ where: { projectId: id }, data: { state: "ready", specification: spec, acceptance } });
   await mutateDelivery(db, user.id, id, { action: "confirm", revision: 0, specification: spec, acceptance, authorized: true });
-  await launchDelivery(db, id);
+  await launchFixture(id);
   const app = await db.appDelivery.findUniqueOrThrow({ where: { projectId: id } });
   const task = await db.codeTask.findUniqueOrThrow({ where: { id: app.codeTaskId! } });
   const repository = readLocalBindings(process.env.OPC_WORKBENCH_BINDINGS_FILE!).find(binding => binding.repository.projectId === id)!.repository;
@@ -93,7 +108,7 @@ test("stopped preview means its actual listener is closed, and restart waits for
     testReport: previewReport, testHash: hash(stableReport(previewReport)) } });
   await db.codeTask.update({ where: { id: task.id }, data: { status: "review_ready", phase: "tests", candidateVersion: 1 } });
   const abort = new AbortController();
-  const queue = runDeliveryQueue(db, "preview-fixture", abort.signal);
+  const queue = watch(db, "preview-fixture", abort.signal);
   try {
     await mutateDelivery(db, user.id, id, { action: "preview", revision: app.revision, start: true });
     let running = await deliveryPage(db, user.id, id);

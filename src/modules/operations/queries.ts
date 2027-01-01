@@ -58,7 +58,7 @@ export async function readPortfolio(db: Database, ownerId: string): Promise<Port
         nextOn: true, deliverOn: true, acceptedOn: true, signedOn: true, createdAt: true, updatedAt: true,
         quotes: { orderBy: { revision: "desc" }, take: 1, select: { revision: true, validUntil: true } },
         milestones: { select: { id: true, title: true, dueOn: true, doneAt: true, position: true }, orderBy: { position: "asc" } },
-        installments: { select: { id: true, title: true, amount: true, dueOn: true, position: true }, orderBy: { position: "asc" } },
+        installments: { select: { id: true, title: true, amount: true, dueOn: true, position: true, followUpOn: true, contactedAt: true }, orderBy: { position: "asc" } },
       },
     });
     const amounts = await tx.opsEntry.groupBy({
@@ -73,7 +73,8 @@ export async function readPortfolio(db: Database, ownerId: string): Promise<Port
     const deals = rows.map((r) => summarize(
       dealHead(r), r.quotes[0] && { revision: r.quotes[0].revision, validUntil: isoDate(r.quotes[0].validUntil) },
       r.milestones.map((m) => ({ ...m, doneAt: m.doneAt?.toISOString() ?? null, dueOn: isoDate(m.dueOn) })),
-      r.installments.map((t) => ({ ...t, dueOn: isoDate(t.dueOn) })), received, costs.get(r.id) ?? 0,
+      r.installments.map((t) => ({ ...t, dueOn: isoDate(t.dueOn),
+        followUpOn: t.followUpOn && isoDate(t.followUpOn), contactedAt: t.contactedAt?.toISOString() ?? null })), received, costs.get(r.id) ?? 0,
     ));
     const months = await tx.$queryRaw<{ month: string; receipt: bigint; cost: bigint }[]>`
       SELECT to_char("bookedOn", 'YYYY-MM') AS month,

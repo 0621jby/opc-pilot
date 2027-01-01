@@ -55,15 +55,19 @@ export function actions(deals: DealSummary[]) {
       result.push({ kind, key: kind + "-" + id, date, title, deal: d, id, amount });
     if (d.nextOn) {
       if (d.stage === "review") add("review", d.nextOn, "确认客户验收");
-      else if (d.stage === "quoted" && d.validUntil && d.validUntil <= d.nextOn) {
-        add("expiry", d.validUntil, "确认报价有效期");
-      } else add("follow", d.nextOn, d.stage === "quoted" ? "跟进报价反馈" : "沟通客户需求");
+      else {
+        // Saving a follow-up must never hide the quote's expiration or vice versa.
+        if (d.stage === "quoted" && d.validUntil) add("expiry", d.validUntil, "确认报价有效期");
+        if (d.stage !== "quoted" || d.nextOn !== d.validUntil) {
+          add("follow", d.nextOn, d.stage === "quoted" ? "跟进报价反馈" : "沟通客户需求");
+        }
+      }
     }
     if (d.stage === "active") {
       for (const step of d.pending) add("milestone", step.dueOn, step.title, step.id);
       if (!d.pending.length && d.deliverOn) add("delivery", d.deliverOn, "提交客户验收");
     }
-    for (const t of d.installments) if (t.remaining > 0) add("receipt", t.dueOn, t.title, t.id, t.remaining);
+    for (const t of d.installments) if (t.remaining > 0) add("receipt", t.followUpOn ?? t.dueOn, t.title, t.id, t.remaining);
   }
   return result.sort((a, b) => a.date.localeCompare(b.date) || (b.amount ?? 0) - (a.amount ?? 0) || a.key.localeCompare(b.key));
 }
@@ -86,9 +90,9 @@ export function metrics(data: Portfolio) {
 
 export function ledgerCsv(rows: LedgerRow[]) {
   return csv([
-    ["发生日期", "客户", "业务", "款项", "类别", "金额（元）", "状态", "备注", "流水编号", "原流水编号"],
+    ["发生日期", "客户", "业务", "款项", "类别", "金额（元）", "状态", "备注", "流水编号", "原流水编号", "合并收款编号"],
     ...rows.map((r) => [r.bookedOn, r.client, r.deal, r.term, r.flow === "receipt" ? "收款" : "支出",
-      r.amount / 100, r.reversalOf ? "冲正" : r.reversed ? "已冲正" : "正常", r.note, r.id, r.reversalOf ?? ""]),
+      r.amount / 100, r.reversalOf ? "冲正" : r.reversed ? "已冲正" : "正常", r.note, r.id, r.reversalOf ?? "", r.batchId ?? ""]),
   ]);
 }
 

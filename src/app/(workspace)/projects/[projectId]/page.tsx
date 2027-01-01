@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Pencil, Target, Terminal, Workflow } from "lucide-react";
+import { ArrowLeft, BriefcaseBusiness, Pencil, Target, Terminal, Workflow } from "lucide-react";
 import { requirePageUser } from "@/modules/auth/session.server";
 import { getDatabase } from "@/lib/db.server";
 import { getProject } from "@/modules/projects/service";
@@ -8,6 +8,7 @@ import { AppError } from "@/lib/errors";
 import { ProjectActions } from "@/components/project-actions";
 import { formatDate } from "@/lib/format";
 import { ProjectNav } from "@/components/project-nav";
+import { route } from "@/components/operations/navigation";
 
 export default async function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
   const user = await requirePageUser();
@@ -16,13 +17,17 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     throw error;
   });
   const active = project.status === "active";
-  const app = await getDatabase().appDelivery.findUnique({ where: { projectId: project.id }, select: { projectId: true } });
+  // A shared project never grants access to its owner's customer or finances.
+  const [app, linkedDeal] = await Promise.all([
+    getDatabase().appDelivery.findUnique({ where: { projectId: project.id }, select: { projectId: true } }),
+    getDatabase().opsDeal.findUnique({ where: { projectId: project.id, ownerId: user.id }, select: { id: true } }),
+  ]);
   const constraints = [["目标用户", project.targetUsers], ["技术偏好", project.techPreferences], ["预算约束", project.budgetConstraint], ["时间约束", project.timeConstraint]];
   return <>
     <Link href="/projects" className="mb-7 inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white"><ArrowLeft size={15} />返回项目列表</Link>
     <div className="page-heading flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0"><p className="eyebrow">PROJECT WORKSPACE</p><h1 className="wrap-anywhere">{project.name}</h1><p>{formatDate(project.createdAt)} 创建 · {formatDate(project.updatedAt)} 更新{project.isDemo ? " · 演示项目" : ""}</p></div>
-      <div className="flex items-center gap-3"><span className={active ? "status-active" : "status-muted"}>{active ? "进行中" : "已归档"}</span>{active && project.role !== "viewer" && <Link className="secondary-link" href={"/projects/" + project.id + "/edit"}><Pencil size={15} />编辑项目</Link>}</div>
+      <div className="flex flex-wrap items-center gap-3">{linkedDeal && <Link className="secondary-link" href={route("/dashboard", { view: "deal", id: linkedDeal.id })}><BriefcaseBusiness size={15}/>返回关联业务</Link>}<span className={active ? "status-active" : "status-muted"}>{active ? "进行中" : "已归档"}</span>{active && project.role !== "viewer" && <Link className="secondary-link" href={"/projects/" + project.id + "/edit"}><Pencil size={15} />编辑项目</Link>}</div>
     </div>
     <ProjectNav id={project.id} current="" />
     {app && <section className="panel mb-6 flex flex-wrap items-center justify-between gap-4 border-blue-400/20"><div><h2 className="font-semibold text-white">继续创建你的应用</h2><p className="mt-2 text-sm text-slate-400">查看需求确认、开发进度、运行预览和交付版本。</p></div><Link className="primary-link" href={"/projects/" + project.id + "/app"}>打开应用交付工作台</Link></section>}

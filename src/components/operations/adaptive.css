@@ -166,6 +166,9 @@
 }
 @media print {
   @page { margin: 16mm; size: A4 portrait; }
+  /* Inter's alternate tabular digits can become private-use characters when
+     copying from Chrome PDFs. Keep tabular figures on screen only. */
+  .op-view, .op-dialog { font-variant-numeric: normal; }
   body, html { background: white !important; color: #152330; overflow: visible !important; height: auto !important; }
   .pilot-side,.pilot-bar,.pilot-cover,.op-back,.op-actions,.op-dialog-title,.op-dialog-foot,.op-toast,.op-link,.pilot-skip,nextjs-portal { display: none !important; }
   .pilot-frame, .pilot-body, .pilot-main, .op-view, .op-card { display: block; margin: 0; width: 100%; padding: 0; box-shadow: none; border: none; overflow: visible; }

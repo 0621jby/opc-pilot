@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Download, Printer } from "lucide-react";
+import { Download, Printer, MessagesSquare } from "lucide-react";
 import type { Client, Deal, Quote } from "@/modules/operations/model";
 import { installmentBalance } from "@/modules/operations/decide";
 import { businessDay, money } from "@/modules/operations/values";
@@ -67,7 +67,7 @@ export function DocumentPreview({ quote, deal }: { quote?: Quote; deal?: Deal })
   </Dialog>;
 }
 
-function draftFor(deal: Deal, client: Client, today: string, installmentId?: string) {
+export function draftFor(deal: Deal, client: Client, today: string, installmentId?: string) {
   const intro = (client.contact ? client.contact + "，您好！" : "您好！") + "\n";
   const project = "「" + deal.title + "」";
   const q = deal.quotes.at(-1);
@@ -98,6 +98,11 @@ export function Draft({ deal, installmentId }: { deal: Deal; installmentId?: str
       <label>消息内容<textarea data-autofocus rows={8} maxLength={8000} value={text} onChange={(e) => setText(e.target.value)}/></label>
       <p className="op-hint">由本地模板填写。请核对后复制，系统不会发送给客户。</p>
     </div>
-    <div className="op-dialog-foot"><CopyButton text={text} label="复制草稿"/></div>
+    <div className="op-dialog-foot">
+      {installmentId && <button className="op-btn" onClick={() => open({ kind: "collection", deal, installmentId })}>
+        <MessagesSquare size={15}/>记录跟进
+      </button>}
+      <CopyButton text={text} label="复制草稿"/>
+    </div>
   </Dialog>;
 }
